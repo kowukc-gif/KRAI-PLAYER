@@ -334,6 +334,9 @@ class KraiMainWindow(QMainWindow):
         right_col = QVBoxLayout()
         right_col.setContentsMargins(20, 16, 20, 12)
         right_col.setSpacing(14)
+        self._right_col_layout = right_col
+        self._right_col_margins = right_col.contentsMargins()
+        self._right_col_spacing = right_col.spacing()
 
         top_bar = QHBoxLayout()
         self.page_header_lbl = QLabel("Главная")
@@ -1492,26 +1495,54 @@ class KraiMainWindow(QMainWindow):
             widget.hide()
 
         self._is_fullscreen = True
+        # Remove every layout inset around the video, not just the controls inside
+        # the video page. The old right-column margins otherwise remain around it.
+        self._right_col_layout.setContentsMargins(0, 0, 0, 0)
+        self._right_col_layout.setSpacing(0)
         self._video_page_layout.setContentsMargins(0, 0, 0, 0)
         self._video_page_layout.setSpacing(0)
-        # Keep the widget stylesheet and native HWND untouched while LibVLC is attached.
-        self.video_surface.setMinimumHeight(0)
+        self.video_surface.setMinimumSize(0, 0)
         self.showFullScreen()
-        self.video_surface.setFocus(Qt.OtherFocusReason)
         self.raise_()
         self.activateWindow()
+        # Qt must finish the top-level fullscreen resize before LibVLC's native
+        # child window can display at the new size. Re-activate the layouts after
+        # the window manager has applied the monitor geometry.
+        QTimer.singleShot(0, self._sync_fullscreen_video_geometry)
+        QTimer.singleShot(120, self._sync_fullscreen_video_geometry)
+        self.video_surface.setFocus(Qt.OtherFocusReason)
+
+    def _sync_fullscreen_video_geometry(self):
+        """Force Qt layouts to size the native LibVLC surface to the monitor."""
+        if not self._is_fullscreen:
+            return
+        self._right_col_layout.activate()
+        self.pages.updateGeometry()
+        self.pages.layout().activate()
+        self._video_page_layout.activate()
+        self.video_surface.updateGeometry()
+        self.video_surface.ensurePolished()
+        # Keep LibVLC bound to the same native HWND; only refresh its drawable
+        # after Qt has completed the fullscreen layout pass.
+        if self.video_surface.width() > 0 and self.video_surface.height() > 0:
+            self.engine.set_video_output(int(self.video_surface.winId()))
 
     def exit_fullscreen(self):
         if not self._is_fullscreen:
             return
         self._is_fullscreen = False
 
-        self.video_surface.setMinimumHeight(340)
         margins = self._video_page_margins
         self._video_page_layout.setContentsMargins(
             margins.left(), margins.top(), margins.right(), margins.bottom()
         )
         self._video_page_layout.setSpacing(self._video_page_spacing)
+        right_margins = self._right_col_margins
+        self._right_col_layout.setContentsMargins(
+            right_margins.left(), right_margins.top(),
+            right_margins.right(), right_margins.bottom()
+        )
+        self._right_col_layout.setSpacing(self._right_col_spacing)
 
         for widget in getattr(self, "_fullscreen_widgets", []):
             widget.show()
