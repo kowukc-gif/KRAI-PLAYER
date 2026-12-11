@@ -192,7 +192,10 @@ class KraiMainWindow(QMainWindow):
         page = QWidget()
         lay = QVBoxLayout(page)
         self.video_surface = VideoSurface(self.toggle_fullscreen)
+        self.video_surface.setObjectName("VideoSurface")
         self.video_surface.setMinimumHeight(340)
+        self._video_page = page
+        self._video_page_layout = lay
         self.video_surface.setStyleSheet("background-color: #000000; border: 1px solid rgba(168,85,247,0.4); border-radius: 12px;")
         self.video_surface.setAttribute(Qt.WA_NativeWindow, True)
         lay.addWidget(self.video_surface, 3)
@@ -662,51 +665,53 @@ class KraiMainWindow(QMainWindow):
         if not self.engine.current_path or not self.video_surface:
             return
 
-        # Use a dedicated native video window. The main window contains many
-        # panels, so maximizing it does not resize/reparent LibVLC's HWND.
+        # Reuse the same native video widget; do not create a second VLC target.
+        self._video_page_layout.removeWidget(self.video_surface)
         self._fullscreen_window = QWidget(None, Qt.Window)
         self._fullscreen_window.setWindowTitle("KRAI PLAYER — Видео")
         self._fullscreen_window.setStyleSheet("background-color: #000000;")
-        layout = QVBoxLayout(self._fullscreen_window)
-        layout.setContentsMargins(0, 0, 0, 0)
-        self._fullscreen_video_surface = VideoSurface(self.exit_fullscreen, self._fullscreen_window)
-        self._fullscreen_video_surface.setStyleSheet("background-color: #000000;")
-        layout.addWidget(self._fullscreen_video_surface)
+        self._fullscreen_window.setWindowFlag(Qt.FramelessWindowHint, True)
+        fullscreen_layout = QVBoxLayout(self._fullscreen_window)
+        fullscreen_layout.setContentsMargins(0, 0, 0, 0)
+        self.video_surface.setParent(self._fullscreen_window)
+        self.video_surface.setMinimumSize(0, 0)
+        fullscreen_layout.addWidget(self.video_surface)
         self._fullscreen_window.setFocusPolicy(Qt.StrongFocus)
-        QShortcut(
+        self._fullscreen_escape = QShortcut(
             QKeySequence(Qt.Key_Escape),
             self._fullscreen_window,
             activated=self.exit_fullscreen,
         )
         self._fullscreen_window.showFullScreen()
+        self.video_surface.show()
         self._is_fullscreen = True
-        # Wait until Windows creates the native fullscreen handle before
-        # assigning LibVLC's video output to it.
-        QTimer.singleShot(
-            150,
-            lambda: self.engine.set_video_output(
-                int(self._fullscreen_video_surface.winId())
-            ) if self._is_fullscreen and self._fullscreen_video_surface else None
-        )
+        QTimer.singleShot(250, self._bind_fullscreen_video_output)
+
+    def _bind_fullscreen_video_output(self):
+        if not self._is_fullscreen or not self.video_surface:
+            return
+        self.video_surface.winId()
+        self.engine.set_video_output(int(self.video_surface.winId()))
 
     def exit_fullscreen(self):
         if not self._is_fullscreen:
             return
         self._is_fullscreen = False
-        if getattr(self, "_fullscreen_window", None):
-            self._fullscreen_window.hide()
-            self._fullscreen_window.deleteLater()
+        window = getattr(self, "_fullscreen_window", None)
+        if window:
+            self.video_surface.hide()
+            self.video_surface.setParent(self._video_page)
+            self._video_page_layout.insertWidget(0, self.video_surface, 3)
+            self.video_surface.setMinimumHeight(340)
+            window.hide()
+            window.deleteLater()
             self._fullscreen_window = None
-            self._fullscreen_video_surface = None
+            self._fullscreen_escape = None
+        self.video_surface.show()
         self.showNormal()
         self.raise_()
         self.activateWindow()
-        # Restore the embedded video target after the fullscreen HWND is gone.
-        QTimer.singleShot(
-            120,
-            lambda: self.engine.set_video_output(int(self.video_surface.winId()))
-        )
-
+        QTimer.singleShot(180, lambda: self.engine.set_video_output(int(self.video_surface.winId())))
     def on_eq_preset_changed(self, preset_name: str):
         if preset_name in EQ_PRESETS:
             preamp, bands = EQ_PRESETS[preset_name]
