@@ -392,6 +392,7 @@ class FullscreenVideoControls(QFrame):
         self._opacity = QGraphicsOpacityEffect(self)
         self.setGraphicsEffect(self._opacity)
         self._opacity.setOpacity(0.0)
+        self._fade_target = 0.0
         self._fade = QPropertyAnimation(self._opacity, b"opacity", self)
         self._fade.setDuration(240)
         self._fade.setEasingCurve(QEasingCurve.OutCubic)
@@ -421,9 +422,12 @@ class FullscreenVideoControls(QFrame):
         self.place_at_bottom()
         self._hiding = False
         self._hide_timer.start()
+        if self.isVisible() and self._fade_target == 1.0:
+            return
         self.show()
         self.raise_()
         self._fade.stop()
+        self._fade_target = 1.0
         self._fade.setStartValue(self._opacity.opacity())
         self._fade.setEndValue(1.0)
         self._fade.start()
@@ -434,8 +438,11 @@ class FullscreenVideoControls(QFrame):
         if self.underMouse():
             self._hide_timer.start()
             return
+        if self._fade_target == 0.0:
+            return
         self._hiding = True
         self._fade.stop()
+        self._fade_target = 0.0
         self._fade.setStartValue(self._opacity.opacity())
         self._fade.setEndValue(0.0)
         self._fade.start()
@@ -739,7 +746,6 @@ class KraiMainWindow(QMainWindow):
         self.pages.addWidget(self._build_video_page())
         self.pages.addWidget(self._build_music_page())
         self.pages.addWidget(self._build_playlists_page())
-        self._library_page = self._build_library_page()  # Internal catalog retained; no navigation tab.
         self.pages.addWidget(self._build_settings_page())
         right_col.addWidget(self.pages, 1)
 
@@ -1059,34 +1065,6 @@ class KraiMainWindow(QMainWindow):
         self.playlist_tracks_list.itemDoubleClicked.connect(self.on_playlist_track_double_clicked)
         rl.addWidget(self.playlist_tracks_list, 1)
         lay.addWidget(right, 1)
-        return page
-
-    def _build_library_page(self) -> QWidget:
-        page = QWidget()
-        lay = QVBoxLayout(page)
-        bar = QFrame()
-        bar.setProperty("class", "GlassPanel")
-        bl = QHBoxLayout(bar)
-        b_add = QPushButton("+ Добавить папку")
-        b_add.setProperty("class", "NeonPrimary")
-        b_add.clicked.connect(self.dialog_add_folder)
-        b_scan = QPushButton("↻ Обновить библиотеку")
-        b_scan.setProperty("class", "NeonSecondary")
-        b_scan.clicked.connect(self.rescan_all_folders)
-        self.scan_status_lbl = QLabel("Медиатека готова")
-        bl.addWidget(b_add)
-        bl.addWidget(b_scan)
-        bl.addWidget(self.scan_status_lbl, 1)
-        lay.addWidget(bar)
-
-        self.library_scroll = QScrollArea()
-        self.library_scroll.setWidgetResizable(True)
-        self.library_scroll.setStyleSheet("border: none; background: transparent;")
-        lhost = QWidget()
-        self.library_grid = QGridLayout(lhost)
-        self.library_grid.setSpacing(14)
-        self.library_scroll.setWidget(lhost)
-        lay.addWidget(self.library_scroll, 1)
         return page
 
     def _build_settings_page(self) -> QWidget:
@@ -1543,7 +1521,6 @@ class KraiMainWindow(QMainWindow):
         sort_by = self.sort_combo.currentData() or "added_at_desc"
         favorites_only = self.chk_favorites_only.isChecked()
         self._populate_grid(self.video_grid, self.db.get_all_media("video", search, sort_by, favorites_only))
-        self._populate_grid(self.library_grid, self.db.get_all_media(None, search, sort_by, favorites_only))
 
         self.music_list.clear()
         for track in self.db.get_all_media("audio", search, sort_by, favorites_only):
@@ -2269,8 +2246,9 @@ class KraiMainWindow(QMainWindow):
             return
         self.scanner = LibraryScannerWorker(folders, self)
         self.scanner.item_scanned.connect(self.db.upsert_media)
-        self.scanner.progress.connect(lambda pct, fn: self.scan_status_lbl.setText(f"Сканирование {pct}%: {fn}"))
-        self.scanner.finished_scan.connect(lambda cnt: (self.scan_status_lbl.setText(f"Готово: {cnt} файлов"), self.refresh_all_views()))
+        self.scanner.finished_scan.connect(
+            lambda cnt: (self.refresh_all_views(), NeonToast(self, f"Сканирование завершено: {cnt} файлов"))
+        )
         self.scanner.start()
 
     def dialog_create_playlist(self):
