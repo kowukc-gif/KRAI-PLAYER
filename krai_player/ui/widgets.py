@@ -1,6 +1,7 @@
 import os
+import math
 from PySide6.QtCore import Qt, Signal, QTimer, QRectF, QPointF
-from PySide6.QtGui import QPainter, QColor, QLinearGradient, QPixmap, QFont, QBrush, QPen, QPainterPath, QPolygonF
+from PySide6.QtGui import QPainter, QColor, QLinearGradient, QRadialGradient, QPixmap, QFont, QBrush, QPen, QPainterPath, QPolygonF
 from PySide6.QtWidgets import (
     QWidget, QFrame, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QGraphicsDropShadowEffect, QSplashScreen
@@ -133,13 +134,48 @@ class PremiumIconButton(QPushButton):
 
 
 class NeonVisualizerWidget(QWidget):
+    """Three-mode, frequency-reactive silver visualizer with a smooth 60 FPS render loop."""
+
+    STYLE_LABELS = {
+        "metal": "METAL SPECTRUM",
+        "waves": "LIQUID WAVES",
+        "pulse": "BASS PULSE",
+    }
+
+    style_changed = Signal(str)
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.bars = [0.015] * 32
+        self._target_bars = [0.015] * 32
         self.peaks = [0.015] * 32
+        self._bass_energy = 0.015
+        self._phase = 0.0
+        self._style = "metal"
         self._fullscreen_callback = None
         self.setMinimumHeight(116)
         self.setMinimumWidth(260)
+        self.setAttribute(Qt.WA_OpaquePaintEvent, False)
+
+        self._animation_timer = QTimer(self)
+        self._animation_timer.setTimerType(Qt.PreciseTimer)
+        self._animation_timer.setInterval(16)
+        self._animation_timer.timeout.connect(self._advance_animation)
+        self._animation_timer.start()
+
+    @property
+    def style_name(self):
+        return self._style
+
+    def set_style(self, style_name: str):
+        style_name = str(style_name).lower().strip()
+        if style_name not in self.STYLE_LABELS:
+            style_name = "metal"
+        if self._style == style_name:
+            return
+        self._style = style_name
+        self.style_changed.emit(style_name)
+        self.update()
 
     def set_fullscreen_callback(self, callback):
         self._fullscreen_callback = callback
@@ -152,56 +188,253 @@ class NeonVisualizerWidget(QWidget):
         super().mouseDoubleClickEvent(event)
 
     def update_bars(self, values: list[float]):
-        normalized = [max(0.015, min(1.0, float(v))) for v in values[:32]]
-        if len(normalized) < 32:
-            normalized.extend([0.015] * (32 - len(normalized)))
-        self.bars = normalized
-        self.peaks = [max(value, peak * 0.965) for value, peak in zip(self.bars, self.peaks)]
-        self.update()
+        normalized = []
+        for value in list(values or [])[:32]:
+            try:
+                number = float(value)
+                if not math.isfinite(number):
+                    number = 0.015
+            except (TypeError, ValueError):
+                number = 0.015
+            normalized.append(max(0.015, min(1.0, number)))
+        normalized.extend([0.015] * (32 - len(normalized)))
+        self._target_bars = normalized
 
-    def paintEvent(self, event):
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
-        w, h = self.width(), self.height()
-        painter.setPen(QPen(QColor(208, 222, 233, 62), 1))
-        painter.setBrush(QColor(12, 18, 24, 132))
-        painter.drawRoundedRect(QRectF(1, 1, max(0, w - 2), max(0, h - 2)), 13, 13)
+    def _advance_animation(self):
+        changed = False
+        for index, target in enumerate(self._target_bars):
+            current = self.bars[index]
+            delta = target - current
+            factor = 0.34 if delta > 0 else 0.15
+            updated = current + delta * factor
+            if abs(updated - current) > 0.0007:
+                changed = True
+            self.bars[index] = updated
 
-        left, right, top, bottom = 13.0, 13.0, 24.0, 20.0
-        base_y = h - bottom
+            peak = self.peaks[index]
+            if updated >= peak:
+                next_peak = updated
+            else:
+                next_peak = max(updated, peak - 0.012)
+            if abs(next_peak - peak) > 0.0007:
+                changed = True
+            self.peaks[index] = next_peak
+
+        bass_target = sum(self.bars[:6]) / 6.0
+        self._bass_energy += (bass_target - self._bass_energy) * (
+            0.22 if bass_target > self._bass_energy else 0.10
+        )
+        self._phase = (self._phase + 0.022 + self._bass_energy * 0.018) % (math.pi * 200)
+        if changed and self.isVisible():
+            self.update()
+
+    def _draw_glass_background(self, painter, w, h):
+        background = QLinearGradient(0, 0, w, h)
+        background.setColorAt(0.0, QColor(35, 44, 53, 242))
+        background.setColorAt(0.48, QColor(13, 19, 25, 246))
+        background.setColorAt(1.0, QColor(5, 9, 14, 250))
+        painter.setPen(QPen(QColor(210, 224, 235, 78), 1.0))
+        painter.setBrush(QBrush(background))
+        painter.drawRoundedRect(QRectF(1, 1, max(0, w - 2), max(0, h - 2)), 17, 17)
+
+        highlight = QLinearGradient(0, 1, 0, min(54, h))
+        highlight.setColorAt(0.0, QColor(255, 255, 255, 24))
+        highlight.setColorAt(1.0, QColor(255, 255, 255, 0))
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QBrush(highlight))
+        painter.drawRoundedRect(QRectF(2, 2, max(0, w - 4), min(52, h - 4)), 15, 15)
+
+    def _draw_header(self, painter, w):
+        painter.setPen(QColor(213, 224, 233, 190))
+        painter.setFont(QFont("Segoe UI", 8, QFont.DemiBold))
+        painter.drawText(
+            QRectF(18, 8, max(130, w - 36), 15),
+            Qt.AlignLeft | Qt.AlignVCenter,
+            "KRAI  /  " + self.STYLE_LABELS[self._style],
+        )
+        painter.setPen(QColor(174, 191, 204, 120))
+        painter.setFont(QFont("Segoe UI", 7, QFont.Medium))
+        painter.drawText(
+            QRectF(w - 118, 8, 100, 15),
+            Qt.AlignRight | Qt.AlignVCenter,
+            "LIVE  •  32-BAND FFT",
+        )
+
+    def _draw_metal_spectrum(self, painter, w, h):
+        left, right, top, bottom = 18.0, 18.0, 30.0, 23.0
+        plot_w = max(1.0, w - left - right)
         plot_h = max(12.0, h - top - bottom)
+        base_y = top + plot_h
         for fraction in (0.25, 0.50, 0.75):
             y = top + plot_h * fraction
             painter.setPen(QPen(QColor(190, 207, 220, 22), 1, Qt.DotLine))
             painter.drawLine(QPointF(left, y), QPointF(w - right, y))
 
-        painter.setPen(QColor(174, 191, 204, 148))
-        painter.setFont(QFont("Segoe UI", 7, QFont.DemiBold))
-        painter.drawText(QRectF(left, 6, 125, 12), Qt.AlignLeft | Qt.AlignVCenter, "LIVE  •  32-BAND FFT")
-        painter.drawText(QRectF(left, h - 15, 55, 12), Qt.AlignLeft | Qt.AlignVCenter, "35 Hz")
-        painter.drawText(QRectF(w / 2 - 25, h - 15, 60, 12), Qt.AlignCenter | Qt.AlignVCenter, "1 kHz")
-        painter.drawText(QRectF(w - right - 60, h - 15, 60, 12), Qt.AlignRight | Qt.AlignVCenter, "17 kHz")
-
-        gap = 3.0
-        bar_w = max(2.2, (w - left - right - gap * 31) / 32)
+        gap = max(2.0, min(4.0, plot_w * 0.004))
+        bar_w = max(2.0, (plot_w - gap * 31) / 32.0)
         for index, value in enumerate(self.bars):
             x = left + index * (bar_w + gap)
             painter.setPen(Qt.NoPen)
-            painter.setBrush(QColor(135, 153, 167, 24))
+            painter.setBrush(QColor(135, 153, 167, 28))
             painter.drawRoundedRect(QRectF(x, top, bar_w, plot_h), 2.5, 2.5)
 
             bar_h = max(2.0, value * plot_h)
             y = base_y - bar_h
-            gradient = QLinearGradient(x, base_y, x, y)
-            gradient.setColorAt(0.0, QColor(91, 112, 128, 205))
-            gradient.setColorAt(0.56, QColor(177, 194, 207, 235))
-            gradient.setColorAt(1.0, QColor(247, 251, 254, 250))
+            gradient = QLinearGradient(x, base_y, x + bar_w, y)
+            gradient.setColorAt(0.0, QColor(86, 105, 121, 218))
+            gradient.setColorAt(0.52, QColor(174, 191, 205, 244))
+            gradient.setColorAt(1.0, QColor(250, 253, 255, 255))
             painter.setBrush(QBrush(gradient))
             painter.drawRoundedRect(QRectF(x, y, bar_w, bar_h), 2.5, 2.5)
 
             peak_y = base_y - self.peaks[index] * plot_h
-            painter.setBrush(QColor(240, 246, 250, 210))
-            painter.drawRoundedRect(QRectF(x, max(top, peak_y - 1.0), bar_w, 2.0), 1.0, 1.0)
+            painter.setBrush(QColor(248, 251, 253, 224))
+            painter.drawRoundedRect(
+                QRectF(x, max(top, peak_y - 1.1), bar_w, 2.2), 1.0, 1.0
+            )
+
+        if h > 180:
+            painter.setPen(QColor(174, 191, 204, 135))
+            painter.setFont(QFont("Segoe UI", 8, QFont.Medium))
+            painter.drawText(QRectF(left, h - 18, 60, 12), Qt.AlignLeft, "35 Hz")
+            painter.drawText(QRectF(w / 2 - 30, h - 18, 60, 12), Qt.AlignCenter, "1 kHz")
+            painter.drawText(QRectF(w - right - 60, h - 18, 60, 12), Qt.AlignRight, "17 kHz")
+
+        sweep_x = left + ((self._phase * 34.0) % max(1.0, plot_w))
+        sweep = QLinearGradient(sweep_x - 20, 0, sweep_x + 20, 0)
+        sweep.setColorAt(0.0, QColor(255, 255, 255, 0))
+        sweep.setColorAt(0.5, QColor(238, 246, 252, 22))
+        sweep.setColorAt(1.0, QColor(255, 255, 255, 0))
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QBrush(sweep))
+        painter.drawRect(QRectF(left, top, plot_w, plot_h))
+
+    def _draw_liquid_waves(self, painter, w, h):
+        left, right, top, bottom = 22.0, 22.0, 34.0, 24.0
+        plot_w = max(1.0, w - left - right)
+        plot_h = max(20.0, h - top - bottom)
+        base_y = top + plot_h * 0.58
+
+        for fraction in (0.25, 0.50, 0.75):
+            y = top + plot_h * fraction
+            painter.setPen(QPen(QColor(191, 208, 221, 22), 1, Qt.DotLine))
+            painter.drawLine(QPointF(left, y), QPointF(w - right, y))
+
+        samples = max(90, min(220, int(plot_w / 4)))
+        layer_specs = [
+            (0.00, 0.60, 0.23, QColor(106, 128, 145, 54)),
+            (1.45, 0.82, 0.16, QColor(180, 198, 211, 52)),
+            (2.70, 1.02, 0.10, QColor(235, 243, 249, 40)),
+        ]
+        for layer, (phase_offset, amplitude_scale, base_scale, fill_color) in enumerate(layer_specs):
+            path = QPainterPath()
+            path.moveTo(left, base_y)
+            points = []
+            for sample in range(samples + 1):
+                fraction = sample / samples
+                band_pos = fraction * 31.0
+                low = int(band_pos)
+                high = min(31, low + 1)
+                blend = band_pos - low
+                energy = self.bars[low] * (1.0 - blend) + self.bars[high] * blend
+                wave = (
+                    math.sin(fraction * math.pi * (2.25 + layer * 0.28) + self._phase * 1.35 + phase_offset)
+                    + 0.34 * math.sin(fraction * math.pi * 5.2 - self._phase * 0.72 + phase_offset * 0.6)
+                )
+                envelope = base_scale + energy * amplitude_scale
+                y = base_y - wave * plot_h * envelope * 0.43
+                points.append(QPointF(left + fraction * plot_w, y))
+            for point in points:
+                path.lineTo(point)
+            path.lineTo(w - right, base_y)
+            path.closeSubpath()
+
+            fill = QLinearGradient(0, top, 0, top + plot_h)
+            fill.setColorAt(0.0, QColor(fill_color.red(), fill_color.green(), fill_color.blue(), fill_color.alpha()))
+            fill.setColorAt(1.0, QColor(52, 68, 81, 8))
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QBrush(fill))
+            painter.drawPath(path)
+
+            outline = QPainterPath()
+            if points:
+                outline.moveTo(points[0])
+                for point in points[1:]:
+                    outline.lineTo(point)
+            line_color = QColor(213, 226, 236, 178 if layer == 1 else 112)
+            painter.setBrush(Qt.NoBrush)
+            painter.setPen(QPen(line_color, 1.7 if layer == 1 else 1.0, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            painter.drawPath(outline)
+
+        painter.setPen(QColor(204, 218, 229, 135))
+        painter.setFont(QFont("Segoe UI", 8, QFont.Medium))
+        painter.drawText(QRectF(left, h - 18, plot_w, 12), Qt.AlignCenter, "LOW FREQUENCY  —  HIGH FREQUENCY")
+
+    def _draw_bass_pulse(self, painter, w, h):
+        cx, cy = w / 2.0, h / 2.0 + 8.0
+        outer = max(28.0, min(w, h) * 0.245)
+        bass = self._bass_energy
+        pulse = 1.0 + bass * 0.12 * (0.5 + 0.5 * math.sin(self._phase * 2.0))
+        ring = outer * pulse
+
+        painter.setBrush(Qt.NoBrush)
+        painter.setPen(QPen(QColor(197, 213, 225, 28), 1.0))
+        painter.drawEllipse(QPointF(cx, cy), ring * 1.52, ring * 1.52)
+        painter.setPen(QPen(QColor(214, 228, 238, 64), 1.0))
+        painter.drawEllipse(QPointF(cx, cy), ring * 1.34, ring * 1.34)
+
+        for index in range(64):
+            angle = (math.tau * index / 64.0) - self._phase * 0.10
+            energy = self.bars[index % 32]
+            inner_r = ring * 1.12
+            outer_r = inner_r + 5.0 + energy * min(w, h) * 0.19
+            start = QPointF(cx + math.cos(angle) * inner_r, cy + math.sin(angle) * inner_r)
+            finish = QPointF(cx + math.cos(angle) * outer_r, cy + math.sin(angle) * outer_r)
+            alpha = int(125 + energy * 120)
+            painter.setPen(QPen(QColor(203, 218, 229, alpha), 2.0 + energy * 1.25, Qt.SolidLine, Qt.RoundCap))
+            painter.drawLine(start, finish)
+
+        core_radius = ring * 0.82
+        glow = QRadialGradient(QPointF(cx - core_radius * 0.24, cy - core_radius * 0.30), core_radius * 1.85)
+        glow.setColorAt(0.0, QColor(244, 249, 253, 245))
+        glow.setColorAt(0.22, QColor(169, 188, 203, 238))
+        glow.setColorAt(0.62, QColor(65, 81, 96, 235))
+        glow.setColorAt(1.0, QColor(12, 19, 26, 245))
+        painter.setPen(QPen(QColor(237, 245, 251, 190), 1.6))
+        painter.setBrush(QBrush(glow))
+        painter.drawEllipse(QPointF(cx, cy), core_radius, core_radius)
+
+        inner_ring = core_radius * (1.18 + bass * 0.10)
+        painter.setBrush(Qt.NoBrush)
+        painter.setPen(QPen(QColor(239, 246, 251, 120), 1.2))
+        painter.drawEllipse(QPointF(cx, cy), inner_ring, inner_ring)
+
+        painter.setPen(QColor(18, 27, 35, 238))
+        painter.setFont(QFont("Segoe UI", max(11, int(core_radius * 0.34)), QFont.Black))
+        painter.drawText(QRectF(cx - core_radius * 0.75, cy - 13, core_radius * 1.5, 27), Qt.AlignCenter, "KRAI")
+        painter.setPen(QColor(235, 243, 249, 210))
+        painter.setFont(QFont("Segoe UI", 8, QFont.DemiBold))
+        painter.drawText(QRectF(cx - 65, cy + core_radius + 12, 130, 15), Qt.AlignCenter, "BASS  /  LIVE")
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setRenderHint(QPainter.TextAntialiasing)
+        w, h = self.width(), self.height()
+        self._draw_glass_background(painter, w, h)
+        self._draw_header(painter, w)
+
+        content = painter.save()
+        clip = QPainterPath()
+        clip.addRoundedRect(QRectF(7, 25, max(0, w - 14), max(0, h - 32)), 12, 12)
+        painter.setClipPath(clip)
+        if self._style == "waves":
+            self._draw_liquid_waves(painter, w, h)
+        elif self._style == "pulse":
+            self._draw_bass_pulse(painter, w, h)
+        else:
+            self._draw_metal_spectrum(painter, w, h)
+        painter.restore()
         painter.end()
 
 

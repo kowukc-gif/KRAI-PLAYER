@@ -710,8 +710,28 @@ class KraiMainWindow(QMainWindow):
         self._visualizer_layout = ll
         self._visualizer_layout_index = ll.count()
         self.visualizer = NeonVisualizerWidget()
+        self.visualizer.set_style(self.db.get_setting("visualizer_style", "metal"))
         self.visualizer.set_fullscreen_callback(self.toggle_visualizer_fullscreen)
-        ll.addWidget(self.visualizer)
+
+        style_row = QHBoxLayout()
+        style_row.setContentsMargins(0, 2, 0, 5)
+        style_row.setSpacing(6)
+        style_label = QLabel("ВИЗУАЛИЗАТОР")
+        style_label.setStyleSheet("color: #AEBBC6; font-size: 9px; font-weight: 800; letter-spacing: 1px;")
+        style_row.addWidget(style_label)
+        style_row.addStretch()
+        self._visualizer_style_buttons = {}
+        for style_name, label in (
+            ("metal", "SPECTRUM"),
+            ("waves", "WAVES"),
+            ("pulse", "PULSE"),
+        ):
+            button = self._create_visualizer_style_button(style_name, label)
+            self._visualizer_style_buttons[style_name] = button
+            style_row.addWidget(button)
+        ll.addLayout(style_row)
+        ll.addWidget(self.visualizer, 1)
+        self._sync_visualizer_style_buttons()
 
         eq_top = QHBoxLayout()
         eq_top.addWidget(QLabel("Эквалайзер (10 полос)"))
@@ -930,6 +950,104 @@ class KraiMainWindow(QMainWindow):
         vol.addWidget(self.vol_lbl)
         tl.addLayout(vol)
         parent_layout.addWidget(self.transport_bar)
+
+    def _create_visualizer_style_button(self, style_name, label, large=False):
+        button = QPushButton(label)
+        button.setCheckable(True)
+        button.setCursor(Qt.PointingHandCursor)
+        button.setFixedHeight(34 if large else 27)
+        button.setMinimumWidth(118 if large else 76)
+        button.setStyleSheet("""
+            QPushButton {
+                color: rgba(224, 233, 241, 0.78);
+                background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                    stop:0 rgba(112, 127, 141, 0.34), stop:1 rgba(31, 40, 49, 0.58));
+                border: 1px solid rgba(218, 230, 240, 0.18);
+                border-top: 1px solid rgba(255, 255, 255, 0.28);
+                border-radius: 9px;
+                padding: 4px 10px;
+                font-size: 9px;
+                font-weight: 800;
+                letter-spacing: 0.6px;
+            }
+            QPushButton:hover {
+                color: #FFFFFF;
+                border-color: rgba(237, 245, 251, 0.55);
+                background: rgba(168, 185, 199, 0.25);
+            }
+            QPushButton:checked {
+                color: #131B22;
+                border: 1px solid rgba(255, 255, 255, 0.88);
+                background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                    stop:0 rgba(248, 251, 253, 0.98), stop:0.48 rgba(190, 204, 216, 0.94),
+                    stop:1 rgba(119, 137, 152, 0.96));
+            }
+        """)
+        button.clicked.connect(
+            lambda checked=False, selected=style_name: self.set_visualizer_style(selected)
+        )
+        return button
+
+    def set_visualizer_style(self, style_name):
+        self.visualizer.set_style(style_name)
+        self.db.set_setting("visualizer_style", style_name)
+        self._sync_visualizer_style_buttons()
+
+    def _sync_visualizer_style_buttons(self):
+        selected = self.visualizer.style_name
+        groups = [
+            getattr(self, "_visualizer_style_buttons", {}),
+            getattr(self, "_visualizer_fullscreen_style_buttons", {}),
+        ]
+        for group in groups:
+            for name, button in group.items():
+                button.setChecked(name == selected)
+
+    def _build_visualizer_fullscreen_controls(self, parent):
+        panel = QFrame(parent)
+        panel.setObjectName("VisualizerFullscreenControls")
+        panel.setStyleSheet("""
+            QFrame#VisualizerFullscreenControls {
+                background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                    stop:0 rgba(62, 74, 86, 232), stop:0.12 rgba(28, 37, 46, 238),
+                    stop:1 rgba(10, 15, 21, 244));
+                border-top: 1px solid rgba(235, 243, 249, 0.42);
+            }
+            QFrame#VisualizerFullscreenControls QLabel {
+                color: #E8EEF3;
+                background: transparent;
+                border: none;
+            }
+        """)
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(30, 15, 30, 15)
+        layout.setSpacing(10)
+
+        header = QHBoxLayout()
+        title = QLabel("KRAI  /  VISUAL EXPERIENCE")
+        title.setStyleSheet("font-size: 11px; font-weight: 900; letter-spacing: 1.6px; color: #F7FAFC;")
+        header.addWidget(title)
+        header.addStretch()
+        hint = QLabel("ПЕРЕКЛЮЧИТЕ РЕЖИМ  •  DOUBLE CLICK / ESC — ВЫХОД")
+        hint.setStyleSheet("font-size: 9px; font-weight: 700; color: #AEBBC6;")
+        header.addWidget(hint)
+        layout.addLayout(header)
+
+        modes = QHBoxLayout()
+        modes.addStretch()
+        self._visualizer_fullscreen_style_buttons = {}
+        for style_name, label in (
+            ("metal", "01  METAL SPECTRUM"),
+            ("waves", "02  LIQUID WAVES"),
+            ("pulse", "03  BASS PULSE"),
+        ):
+            button = self._create_visualizer_style_button(style_name, label, large=True)
+            self._visualizer_fullscreen_style_buttons[style_name] = button
+            modes.addWidget(button)
+        modes.addStretch()
+        layout.addLayout(modes)
+        self._sync_visualizer_style_buttons()
+        return panel
 
     def _build_fullscreen_controls(self, parent):
         """Create a separate transport panel shown only when the cursor approaches the bottom."""
@@ -1593,10 +1711,16 @@ class KraiMainWindow(QMainWindow):
         self._visualizer_fullscreen_window.setWindowFlag(Qt.FramelessWindowHint, True)
         self._visualizer_fullscreen_window.setStyleSheet("background-color: #080A10;")
         fullscreen_layout = QVBoxLayout(self._visualizer_fullscreen_window)
-        fullscreen_layout.setContentsMargins(24, 24, 24, 24)
+        fullscreen_layout.setContentsMargins(0, 0, 0, 0)
         self.visualizer.setParent(self._visualizer_fullscreen_window)
         self.visualizer.setMinimumSize(0, 0)
-        fullscreen_layout.addWidget(self.visualizer)
+        fullscreen_layout.addWidget(self.visualizer, 1)
+        self._visualizer_fullscreen_controls = self._build_visualizer_fullscreen_controls(
+            self._visualizer_fullscreen_window
+        )
+        self._visualizer_fullscreen_window.set_controls_overlay(
+            self._visualizer_fullscreen_controls
+        )
         self._visualizer_fullscreen_escape = QShortcut(
             QKeySequence(Qt.Key_Escape),
             self._visualizer_fullscreen_window,
@@ -1605,12 +1729,15 @@ class KraiMainWindow(QMainWindow):
         self._visualizer_fullscreen = True
         self._visualizer_fullscreen_window.showFullScreen()
         self.visualizer.show()
+        self._visualizer_fullscreen_window.start_mouse_tracking()
 
     def exit_visualizer_fullscreen(self):
         if not getattr(self, "_visualizer_fullscreen", False):
             return
         self._visualizer_fullscreen = False
         window = getattr(self, "_visualizer_fullscreen_window", None)
+        if window:
+            window.stop_mouse_tracking()
         self.visualizer.hide()
         self.visualizer.setParent(self._visualizer_host)
         self.visualizer.setMinimumHeight(90)
@@ -1621,6 +1748,8 @@ class KraiMainWindow(QMainWindow):
             window.deleteLater()
         self._visualizer_fullscreen_window = None
         self._visualizer_fullscreen_escape = None
+        self._visualizer_fullscreen_controls = None
+        self._visualizer_fullscreen_style_buttons = {}
 
     def on_eq_preset_changed(self, preset_name: str):
         if preset_name in EQ_PRESETS:
