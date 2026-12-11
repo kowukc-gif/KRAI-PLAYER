@@ -163,18 +163,69 @@ QPushButton[class="NeonSecondary"] {{
 }}
 QPushButton[class="NeonSecondary"]:hover {{ background: #4A5360; border-color: {p['accent']}; }}
 QPushButton[class="TransportBtn"] {{
-    background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #59616D,stop:1 #252B34);
-    color: #FFFFFF; border: 1px solid rgba(255,255,255,0.17);
-    border-top: 1px solid rgba(255,255,255,0.30); border-radius: 24px;
-    min-width: 46px; min-height: 46px; font-size: 17px; font-weight: 750;
+    background: qlineargradient(x1:0,y1:0,x2:0,y2:1,
+        stop:0 #DCE2E9, stop:0.10 #9AA5B2, stop:0.48 #596574, stop:0.52 #46515F, stop:1 #252E39);
+    color: #F8FAFC;
+    border: 1px solid rgba(238,245,253,0.42);
+    border-top: 1px solid rgba(255,255,255,0.82);
+    border-bottom: 1px solid rgba(0,0,0,0.72);
+    border-radius: 23px;
+    min-width: 44px; min-height: 44px; max-width: 44px; max-height: 44px;
+    padding: 0; font-size: 17px; font-weight: 800;
 }}
-QPushButton[class="TransportBtn"]:hover {{ border-color: {p['accent_bright']}; background: #65707E; }}
+QPushButton[class="TransportBtn"]:hover {{
+    background: qlineargradient(x1:0,y1:0,x2:0,y2:1,
+        stop:0 #F5F8FC, stop:0.42 #AAB5C2, stop:1 #3A4655);
+    border-color: {p['accent_bright']};
+}}
+QPushButton[class="TransportBtn"]:pressed {{
+    background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #303946,stop:1 #778493);
+    border-top-color: rgba(0,0,0,0.65);
+}}
 QPushButton[class="PlayHeroBtn"] {{
     background: qlineargradient(x1:0,y1:0,x2:0,y2:1,
-        stop:0 #FFFFFF, stop:0.44 {p['accent']}, stop:1 {p['accent_deep']});
-    color: #FFFFFF; border: 1px solid rgba(255,255,255,0.78);
-    border-radius: 29px; min-width: 58px; min-height: 58px; font-size: 20px; font-weight: 900;
+        stop:0 #FFFFFF, stop:0.12 #E7ECF2, stop:0.46 #AAB5C2,
+        stop:0.52 #7C8998, stop:1 #3B4654);
+    color: #FFFFFF;
+    border: 1px solid rgba(255,255,255,0.92);
+    border-top: 2px solid #FFFFFF;
+    border-bottom: 2px solid #202833;
+    border-radius: 29px;
+    min-width: 58px; min-height: 58px; max-width: 58px; max-height: 58px;
+    padding: 0; font-size: 21px; font-weight: 900;
 }}
+QPushButton[class="PlayHeroBtn"]:hover {{
+    background: qlineargradient(x1:0,y1:0,x2:0,y2:1,
+        stop:0 #FFFFFF, stop:0.30 #F0F4F8, stop:1 #657283);
+    border-color: {p['accent_bright']};
+}}
+QPushButton[class="PlayHeroBtn"]:pressed {{
+    background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #657181,stop:1 #D5DCE5);
+    border-top-color: #394351;
+}}
+QPushButton[class="TimeCodeBtn"] {{
+    background: transparent; color: #DCE4ED; border: none;
+    padding: 3px 7px; min-width: 48px; font-family: "Segoe UI", sans-serif;
+    font-size: 11px; font-weight: 700;
+}}
+QPushButton[class="TimeCodeBtn"]:hover {{ color: #FFFFFF; }}
+QSlider#SeekSlider::groove:horizontal {{
+    height: 7px; background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #10151D,stop:1 #394351);
+    border: 1px solid rgba(226,236,248,0.24); border-radius: 4px;
+}}
+QSlider#SeekSlider::sub-page:horizontal {{
+    background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #667486,stop:0.55 #DCE4ED,stop:1 #FFFFFF);
+    border-radius: 4px;
+}}
+QSlider#SeekSlider::handle:horizontal {{
+    background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #FFFFFF,stop:0.45 #D6DDE6,stop:1 #778493);
+    border: 1px solid #FFFFFF; width: 14px; height: 14px; margin: -5px 0; border-radius: 8px;
+}}
+QSlider#VolumeSlider::groove:horizontal {{
+    height: 5px; background: #252D38; border: 1px solid rgba(255,255,255,0.16); border-radius: 3px;
+}}
+QSlider#VolumeSlider::sub-page:horizontal {{ background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #758395,stop:1 #E8EEF5); border-radius: 3px; }}
+QSlider#VolumeSlider::handle:horizontal {{ background: #E8EDF4; border: 1px solid #FFFFFF; width: 11px; height: 11px; margin: -4px 0; border-radius: 7px; }}
 QLineEdit, QComboBox, QListWidget, QKeySequenceEdit, QSpinBox, QDoubleSpinBox, QTextEdit, QPlainTextEdit {{
     background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 rgba(9,14,21,218),stop:1 rgba(35,44,57,205)); color:#F5F7FA;
     border:1px solid rgba(210,224,241,0.20); border-top:1px solid rgba(255,255,255,0.16); border-radius:12px; padding:9px 12px;
