@@ -68,7 +68,9 @@ class NeonVisualizerWidget(QWidget):
         n=len(self.bars); gap=max(3.0,w/190.0)
         bar_w=max(2.0,(w-gap*(n+1))/n); baseline=h-12
         for i,value in enumerate(self.bars):
-            bh=max(4.0,value*h*0.82); x=gap+i*(bar_w+gap)
+            # Animated preview motion; not an audio-spectrum measurement.
+            motion = 0.72 + 0.28 * (0.5 + 0.5 * math.sin(self._phase * 1.7 + i * 0.47))
+            bh=max(4.0,value*motion*h*0.82); x=gap+i*(bar_w+gap)
             rect=QRectF(x,baseline-bh,bar_w,bh)
             grad=QLinearGradient(x,baseline,x+bar_w,baseline-bh)
             grad.setColorAt(0.0,accent.darker(205))
@@ -82,15 +84,18 @@ class NeonVisualizerWidget(QWidget):
 
     def _paint_bass(self,painter,w,h,accent):
         bass=sum(self.bars[:7])/max(1,min(7,len(self.bars)))
-        center=QPointF(w/2,h/2); pulse=0.25+bass*0.75
+        center=QPointF(w/2,h/2)
+        beat = 0.5 + 0.5 * math.sin(self._phase * 2.2)
+        pulse=0.22+bass*0.58+beat*0.20
         radius_max=min(w,h)*0.47
         for ring in range(5,0,-1):
-            radius=radius_max*(ring/5.0)*pulse
-            color=QColor(accent); color.setAlpha(18+(6-ring)*7)
+            ripple = 0.90 + 0.10 * math.sin(self._phase * 1.5 - ring * 0.72)
+            radius=radius_max*(ring/5.0)*pulse*ripple
+            color=QColor(accent); color.setAlpha(int(18+(6-ring)*7+12*beat))
             painter.setBrush(Qt.NoBrush)
             painter.setPen(QPen(color,1.2+(6-ring)*0.45))
             painter.drawEllipse(center,radius,radius*0.48)
-        core=max(12.0,radius_max*0.16*pulse)
+        core=max(12.0,radius_max*0.16*pulse*(0.94+0.06*beat))
         glow=QRadialGradient(center,core*3.2)
         glow.setColorAt(0.0,QColor(255,255,255,215))
         glow.setColorAt(0.22,QColor(accent.red(),accent.green(),accent.blue(),155))
