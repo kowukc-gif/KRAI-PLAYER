@@ -374,9 +374,12 @@ class KraiMainWindow(QMainWindow):
 
         self.sort_combo = QComboBox()
         for label, val in [
-            ("Сначала новые", "added_at_desc"),
-            ("По названию (А-Я)", "title_asc"),
-            ("По исполнителю", "artist_asc"),
+            ("Дата добавления — новые сначала", "added_at_desc"),
+            ("Дата добавления — старые сначала", "added_at_asc"),
+            ("Исполнитель — А-Я", "artist_asc"),
+            ("Исполнитель — Я-А", "artist_desc"),
+            ("Название — А-Я", "title_asc"),
+            ("Название — Я-А", "title_desc"),
             ("По длительности", "duration_desc"),
             ("Недавно открытые", "recent_desc"),
         ]:
@@ -803,12 +806,12 @@ class KraiMainWindow(QMainWindow):
         mid = QVBoxLayout()
         btns = QHBoxLayout()
         btns.addStretch()
-        self.shuffle_btn = QPushButton("🔀")
+        self.shuffle_btn = QPushButton("⤨")
         self.shuffle_btn.setProperty("class", "TransportBtn")
         self.shuffle_btn.clicked.connect(self.toggle_shuffle)
         btns.addWidget(self.shuffle_btn)
 
-        prev_btn = QPushButton("⏮")
+        prev_btn = QPushButton("◀|")
         prev_btn.setProperty("class", "TransportBtn")
         prev_btn.clicked.connect(self.play_previous)
         btns.addWidget(prev_btn)
@@ -818,12 +821,12 @@ class KraiMainWindow(QMainWindow):
         self.play_pause_btn.clicked.connect(self.engine.toggle_play_pause)
         btns.addWidget(self.play_pause_btn)
 
-        next_btn = QPushButton("⏭")
+        next_btn = QPushButton("|▶")
         next_btn.setProperty("class", "TransportBtn")
         next_btn.clicked.connect(self.play_next)
         btns.addWidget(next_btn)
 
-        self.repeat_btn = QPushButton("🔁")
+        self.repeat_btn = QPushButton("↻")
         self.repeat_btn.setProperty("class", "TransportBtn")
         self.repeat_btn.clicked.connect(self.cycle_repeat_mode)
         btns.addWidget(self.repeat_btn)
@@ -832,11 +835,13 @@ class KraiMainWindow(QMainWindow):
 
         seek = QHBoxLayout()
         self.cur_time_lbl = QPushButton("00:00")
+        self.cur_time_lbl.setProperty("class", "TimeCodeBtn")
         self.cur_time_lbl.setFlat(True)
         self.cur_time_lbl.setCursor(Qt.PointingHandCursor)
         self.cur_time_lbl.setToolTip("Нажмите, чтобы показать оставшееся время")
         self.cur_time_lbl.clicked.connect(self.toggle_time_display)
         self.seek_slider = QSlider(Qt.Horizontal)
+        self.seek_slider.setObjectName("SeekSlider")
         self.seek_slider.setRange(0, 1000)
         self.seek_slider.sliderPressed.connect(lambda: setattr(self, "_is_seeking", True))
         self.seek_slider.sliderReleased.connect(self.on_seek_released)
@@ -848,12 +853,13 @@ class KraiMainWindow(QMainWindow):
         tl.addLayout(mid, 1)
 
         vol = QHBoxLayout()
-        self.mute_btn = QPushButton("🔊")
+        self.mute_btn = QPushButton("◖))")
         self.mute_btn.setProperty("class", "TransportBtn")
         self.mute_btn.clicked.connect(self.toggle_mute)
         vol.addWidget(self.mute_btn)
 
         self.vol_slider = QSlider(Qt.Horizontal)
+        self.vol_slider.setObjectName("VolumeSlider")
         self.vol_slider.setRange(0, 125)
         self.vol_slider.setFixedWidth(110)
         self.vol_slider.valueChanged.connect(self.on_volume_changed)
@@ -1252,7 +1258,7 @@ class KraiMainWindow(QMainWindow):
     def toggle_mute(self):
         m = not self.engine.is_muted()
         self.engine.set_mute(m)
-        self.mute_btn.setText("🔇" if m else "🔊")
+        self.mute_btn.setText("◖×" if m else "◖))")
 
     def toggle_shuffle(self):
         self.shuffle_enabled = not self.shuffle_enabled
@@ -1262,7 +1268,7 @@ class KraiMainWindow(QMainWindow):
         order = ["off", "all", "one"]
         self.repeat_mode = order[(order.index(self.repeat_mode) + 1) % 3]
         self.db.set_setting("repeat_mode", self.repeat_mode)
-        self.repeat_btn.setText({"off": "🔁", "all": "🔁 Все", "one": "🔂 1"}[self.repeat_mode])
+        self.repeat_btn.setText({"off": "↻", "all": "↻ All", "one": "↻ 1"}[self.repeat_mode])
 
     def on_tracks_updated(self, audio_tracks: list, sub_tracks: list):
         # VLC track lists can refresh more than once after opening a file.
