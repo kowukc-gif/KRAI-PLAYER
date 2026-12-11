@@ -258,8 +258,13 @@ class KraiMainWindow(QMainWindow):
         self._progress_save_timer.timeout.connect(self._save_playback_progress)
         self._progress_save_timer.start()
 
+        self._base_window_width = 1380
+        self._base_window_height = 860
+        self._window_auto_scale = 1.0
+        self._resize_scale_pending = False
+
         self.setWindowTitle("KRAI PLAYER — Premium Glass Edition")
-        self.resize(1380, 860)
+        self.resize(self._base_window_width, self._base_window_height)
         if os.path.exists(logo_path):
             self.setWindowIcon(QIcon(logo_path))
         self.setAcceptDrops(True)
@@ -294,6 +299,33 @@ class KraiMainWindow(QMainWindow):
         elif self.db.get_setting("resume_playback", "1") == "1":
             # Restore the last interrupted session after the UI and library are ready.
             QTimer.singleShot(1200, self.resume_last_session)
+
+    def resizeEvent(self, event):
+        """Adapt the interface scale when the user resizes the main window."""
+        super().resizeEvent(event)
+        if (
+            not hasattr(self, "_interface_widget_metrics")
+            or self._is_fullscreen
+            or self.isMinimized()
+        ):
+            return
+        if self._resize_scale_pending:
+            return
+        self._resize_scale_pending = True
+        QTimer.singleShot(0, self._apply_window_resize_scale)
+
+    def _apply_window_resize_scale(self):
+        """Combine the user's zoom preference with a bounded window-size scale."""
+        self._resize_scale_pending = False
+        if self._is_fullscreen or not hasattr(self, "scale_slider"):
+            return
+        width_ratio = self.width() / max(1, self._base_window_width)
+        height_ratio = self.height() / max(1, self._base_window_height)
+        # Use the tighter dimension so controls never overflow a short or narrow window.
+        self._window_auto_scale = max(0.75, min(1.15, min(width_ratio, height_ratio)))
+        user_scale = self.scale_slider.value() / 100.0
+        combined_scale = max(0.10, min(1.30, user_scale * self._window_auto_scale))
+        self._apply_interface_scale(combined_scale)
 
     @staticmethod
     def _create_home_navigation_icon() -> QIcon:
@@ -1246,7 +1278,7 @@ class KraiMainWindow(QMainWindow):
         value = max(10, min(130, int(value)))
         self.scale_value_label.setText(f"{value}%")
         self.db.set_setting("ui_scale", str(value))
-        self._apply_interface_scale(value / 100.0)
+        self._apply_interface_scale((value / 100.0) * getattr(self, "_window_auto_scale", 1.0))
 
     def on_theme_changed(self, _index: int = -1):
         theme_name = normalize_theme_name(self.theme_combo.currentData())
