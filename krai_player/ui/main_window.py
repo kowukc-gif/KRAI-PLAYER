@@ -2048,6 +2048,10 @@ class KraiMainWindow(QMainWindow):
         self.video_splitter.setCollapsible(1, True)
         self.video_surface.setStyleSheet("background-color: #000000; border: none; border-radius: 0;")
 
+        self._fullscreen_controls._hide_timer.stop()
+        self._fullscreen_controls._fade.stop()
+        self._fullscreen_controls._fade_target = 0.0
+        self._fullscreen_controls._opacity.setOpacity(0.0)
         self._fullscreen_controls.hide()
         self._fullscreen_cursor_timer.start()
         self.showFullScreen()
@@ -2096,6 +2100,8 @@ class KraiMainWindow(QMainWindow):
         self._fullscreen_cursor_timer.stop()
         self._fullscreen_controls._hide_timer.stop()
         self._fullscreen_controls._fade.stop()
+        self._fullscreen_controls._fade_target = 0.0
+        self._fullscreen_controls._opacity.setOpacity(0.0)
         self._fullscreen_controls.hide()
 
         if getattr(self, "_fullscreen_was_visible", True):
