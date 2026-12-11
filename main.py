@@ -3,6 +3,8 @@ import sys
 import sqlite3
 from pathlib import Path
 from PySide6.QtCore import Qt, QTimer
+from PySide6.QtNetwork import QLocalServer, QLocalSocket
+import json
 from PySide6.QtWidgets import QApplication
 from krai_player.core.database import get_app_data_dir
 from krai_player.ui.widgets import KraiSplashScreen
@@ -32,7 +34,38 @@ def _resolve_logo_path() -> str:
     return str(Path(__file__).resolve().parent / "assets" / "krai_logo.png")
 
 
+def _dispatch_forwarded_files(client, window):
+    try:
+        payload = bytes(client.readAll()).decode("utf-8").strip()
+        data = json.loads(payload) if payload else {}
+        paths = data.get("paths", [])
+        if isinstance(paths, list) and paths:
+            QTimer.singleShot(0, lambda p=paths: window.open_external_paths(p))
+    except Exception:
+        pass
+
+
+def _forward_to_running_instance(paths: list[str]) -> bool:
+    socket = QLocalSocket()
+    socket.connectToServer("KRAI_PLAYER_SINGLE_INSTANCE")
+    if not socket.waitForConnected(700):
+        return False
+    payload = json.dumps({"paths": paths}, ensure_ascii=False).encode("utf-8") + b"\\n"
+    socket.write(payload)
+    socket.flush()
+    delivered = socket.waitForBytesWritten(1200)
+    socket.disconnectFromServer()
+    return delivered
+
+
 def main():
+    args = list(sys.argv[1:])
+    force_new_instance = "--new-instance" in args
+    args = [arg for arg in args if arg != "--new-instance"]
+    initial_files = [arg for arg in args if os.path.exists(arg)]
+    if not force_new_instance and _forward_to_running_instance(initial_files):
+        return
+
     scale = _read_saved_scale()
     if scale != "1.0":
         os.environ["QT_SCALE_FACTOR"] = scale
@@ -47,8 +80,21 @@ def main():
     splash.show()
     app.processEvents()
 
-    initial_files = [arg for arg in sys.argv[1:] if os.path.exists(arg)]
     window = KraiMainWindow(logo_path=logo_path, initial_files=initial_files)
+
+    instance_server = QLocalServer(app)
+    if not force_new_instance:
+        QLocalServer.removeServer("KRAI_PLAYER_SINGLE_INSTANCE")
+        instance_server.listen("KRAI_PLAYER_SINGLE_INSTANCE")
+
+    def receive_forwarded_files():
+        while instance_server.hasPendingConnections():
+            client = instance_server.nextPendingConnection()
+            client.readyRead.connect(lambda c=client: _dispatch_forwarded_files(c, window))
+            if client.bytesAvailable():
+                _dispatch_forwarded_files(client, window)
+
+    instance_server.newConnection.connect(receive_forwarded_files)
 
     def finish_startup():
         window.show()
