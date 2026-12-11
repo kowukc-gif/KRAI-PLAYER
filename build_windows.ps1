@@ -140,9 +140,10 @@ try {
     & $PythonExe -m pip install --disable-pip-version-check -r (Join-Path $Root "requirements.txt")
     if ($LASTEXITCODE -ne 0) { throw "Installing project requirements failed." }
 
-    Write-Host "`n[5/7] Generating application assets..." -ForegroundColor Yellow
-    & $PythonExe (Join-Path $Root "make_assets.py")
-    if ($LASTEXITCODE -ne 0) { throw "Asset generation failed." }
+   Write-Host "`n[5/7] Generating application assets..." -ForegroundColor Yellow
+$env:PYTHONIOENCODING = "utf-8"
+& $PythonExe (Join-Path $Root "make_assets.py")
+if ($LASTEXITCODE -ne 0) { throw "Asset generation failed." }
 
     Write-Host "`n[6/7] Building standalone KRAI PLAYER files..." -ForegroundColor Yellow
     if (Test-Path $DistDir) { Remove-Item $DistDir -Recurse -Force }
