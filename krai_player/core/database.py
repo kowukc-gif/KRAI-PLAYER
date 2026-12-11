@@ -75,6 +75,11 @@ class MediaDatabase:
             value TEXT NOT NULL
         );
         """)
+        # Additive migration: older user databases keep all existing media and settings.
+        media_columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(media_items)").fetchall()}
+        if "is_favorite" not in media_columns:
+            self.conn.execute("ALTER TABLE media_items ADD COLUMN is_favorite INTEGER NOT NULL DEFAULT 0")
+        self.conn.execute("CREATE INDEX IF NOT EXISTS idx_media_favorite ON media_items(is_favorite, title COLLATE NOCASE)")
         self.conn.commit()
         self._seed_defaults()
 
@@ -206,6 +211,7 @@ class MediaDatabase:
         media_type: str | None = None,
         search: str = "",
         sort_by: str = "added_at_desc",
+        favorites_only: bool = False,
     ) -> list[dict]:
         query = "SELECT * FROM media_items WHERE 1=1"
         params: list = []
@@ -216,6 +222,8 @@ class MediaDatabase:
             like = f"%{search.strip()}%"
             query += " AND (title LIKE ? OR artist LIKE ? OR album LIKE ? OR file_path LIKE ?)"
             params.extend([like, like, like, like])
+        if favorites_only:
+            query += " AND is_favorite = 1"
 
         order_map = {
             "added_at_desc": "added_at DESC",
@@ -228,6 +236,22 @@ class MediaDatabase:
         query += f" ORDER BY {order_map.get(sort_by, 'added_at DESC')}"
         cur = self.conn.execute(query, params)
         return [dict(r) for r in cur.fetchall()]
+
+    def set_favorite(self, file_path: str, is_favorite: bool):
+        norm_path = os.path.normpath(file_path)
+        self.conn.execute(
+            "UPDATE media_items SET is_favorite = ? WHERE file_path = ?",
+            (1 if is_favorite else 0, norm_path),
+        )
+        self.conn.commit()
+
+    def get_favorite_media(self, limit: int | None = None) -> list[dict]:
+        query = "SELECT * FROM media_items WHERE is_favorite = 1 ORDER BY title COLLATE NOCASE ASC"
+        params = ()
+        if limit is not None:
+            query += " LIMIT ?"
+            params = (max(0, int(limit)),)
+        return [dict(row) for row in self.conn.execute(query, params).fetchall()]
 
     def get_recent_media(self, limit: int = 12) -> list[dict]:
         cur = self.conn.execute(
