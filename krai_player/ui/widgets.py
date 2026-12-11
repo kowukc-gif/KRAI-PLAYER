@@ -1,9 +1,9 @@
 import os
 from PySide6.QtCore import Qt, Signal, QTimer, QRectF
-from PySide6.QtGui import QPainter, QColor, QLinearGradient, QPixmap, QFont, QBrush, QPen
+from PySide6.QtGui import QPainter, QColor, QLinearGradient, QPixmap, QFont, QBrush, QPen, QPainterPath
 from PySide6.QtWidgets import (
     QWidget, QFrame, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QGraphicsDropShadowEffect, QSplashScreen, QPainterPath
+    QGraphicsDropShadowEffect, QSplashScreen
 )
 
 
@@ -157,7 +157,7 @@ class MediaPosterCard(QFrame):
             self.cover_lbl.setPixmap(pm)
         else:
             badge = "🎬 ВИДЕО" if self.item.get("media_type") == "video" else "🎵 АУДИО"
-            self.cover_lbl.setText(f"KRAI\n{badge}")
+            self.cover_lbl.setText(f"KRAI\\n{badge}")
             self.cover_lbl.setStyleSheet("""
                 border-radius: 10px;
                 background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #180E30, stop:1 #3B1261);
