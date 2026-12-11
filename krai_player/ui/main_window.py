@@ -929,10 +929,29 @@ class KraiMainWindow(QMainWindow):
         pl = QVBoxLayout(panel)
         pl.setSpacing(14)
 
-        self.chk_resume = QCheckBox("Запоминать позицию музыки и видео и предлагать продолжить с места остановки")
+        self.chk_resume = QCheckBox("Запоминать позицию воспроизведения музыки и видео")
         self.chk_resume.setChecked(self.db.get_setting("resume_playback", "1") == "1")
         self.chk_resume.toggled.connect(lambda v: self.db.set_setting("resume_playback", "1" if v else "0"))
         pl.addWidget(self.chk_resume)
+
+        resume_choice_row = QHBoxLayout()
+        resume_choice_label = QLabel("При повторном открытии файла:")
+        resume_choice_row.addWidget(resume_choice_label)
+        self.resume_behavior_combo = QComboBox()
+        self.resume_behavior_combo.addItem("Всегда спрашивать", "ask")
+        self.resume_behavior_combo.addItem("Всегда продолжать с места остановки", "resume")
+        self.resume_behavior_combo.addItem("Всегда начинать сначала", "start")
+        saved_resume_behavior = self.db.get_setting("resume_behavior", "ask")
+        resume_index = self.resume_behavior_combo.findData(saved_resume_behavior)
+        self.resume_behavior_combo.setCurrentIndex(resume_index if resume_index >= 0 else 0)
+        self.resume_behavior_combo.currentIndexChanged.connect(
+            lambda _index: self.db.set_setting(
+                "resume_behavior",
+                str(self.resume_behavior_combo.currentData() or "ask"),
+            )
+        )
+        resume_choice_row.addWidget(self.resume_behavior_combo, 1)
+        pl.addLayout(resume_choice_row)
 
         self.chk_autoscan = QCheckBox("Автоматически сканировать отслеживаемые папки при запуске")
         self.chk_autoscan.setChecked(self.db.get_setting("auto_scan_on_start", "1") == "1")
@@ -1788,12 +1807,23 @@ class KraiMainWindow(QMainWindow):
         saved_position = int(db_item.get("last_position_ms", 0) or 0) if resume_enabled else 0
         resume_ms = 0
 
+        resume_behavior = self.db.get_setting("resume_behavior", "ask")
         if saved_position > 0 and prompt_resume:
-            proceed, resume_ms = self._ask_resume_position(db_item, saved_position)
-            if not proceed:
-                return
-            if resume_ms == 0:
-                self.db.update_playback_progress(target_path, 0, int(db_item.get("duration_ms", 0) or 0))
+            if resume_behavior == "resume":
+                resume_ms = saved_position
+            elif resume_behavior == "start":
+                resume_ms = 0
+                self.db.update_playback_progress(
+                    target_path, 0, int(db_item.get("duration_ms", 0) or 0)
+                )
+            else:
+                proceed, resume_ms = self._ask_resume_position(db_item, saved_position)
+                if not proceed:
+                    return
+                if resume_ms == 0:
+                    self.db.update_playback_progress(
+                        target_path, 0, int(db_item.get("duration_ms", 0) or 0)
+                    )
         elif saved_position > 0 and not prompt_resume:
             # Automatic queue changes start the next item at the beginning and never interrupt playback.
             resume_ms = 0
