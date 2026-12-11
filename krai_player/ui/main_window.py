@@ -574,6 +574,13 @@ class KraiMainWindow(QMainWindow):
         QShortcut(QKeySequence("]"), self, activated=lambda: self.engine.adjust_subtitle_delay(50000))
         QShortcut(QKeySequence("Ctrl+["), self, activated=lambda: self.engine.adjust_audio_delay(-50000))
         QShortcut(QKeySequence("Ctrl+]"), self, activated=lambda: self.engine.adjust_audio_delay(50000))
+        # ApplicationShortcut keeps video controls active while the main window is hidden in fullscreen.
+        for shortcut in self.findChildren(QShortcut):
+            if shortcut.key().toString() in {
+                "Ctrl+Right", "Ctrl+Left", "Alt+Right", "Alt+Left",
+                "Ctrl+Shift+S", "[", "]", "Ctrl+[", "Ctrl+]"
+            }:
+                shortcut.setContext(Qt.ApplicationShortcut)
         QShortcut(QKeySequence(Qt.Key_Escape), self, activated=self.exit_fullscreen)
 
     def _restore_saved_settings(self):
