@@ -345,12 +345,22 @@ class KraiMainWindow(QMainWindow):
         self.video_meta_lbl = QLabel("Видео не выбрано")
         tl.addWidget(self.video_meta_lbl, 1)
         self.audio_track_combo = QComboBox()
-        self.audio_track_combo.currentIndexChanged.connect(lambda: self.engine.set_audio_track(int(self.audio_track_combo.currentData() or -1)))
+        self.audio_track_combo.currentIndexChanged.connect(
+            lambda: self.engine.set_audio_track(
+                int(self.audio_track_combo.currentData())
+                if self.audio_track_combo.currentData() is not None else -1
+            )
+        )
         tl.addWidget(QLabel("Аудио:"))
         tl.addWidget(self.audio_track_combo)
 
         self.sub_track_combo = QComboBox()
-        self.sub_track_combo.currentIndexChanged.connect(lambda: self.engine.set_subtitle_track(int(self.sub_track_combo.currentData() or -1)))
+        self.sub_track_combo.currentIndexChanged.connect(
+            lambda: self.engine.set_subtitle_track(
+                int(self.sub_track_combo.currentData())
+                if self.sub_track_combo.currentData() is not None else -1
+            )
+        )
         tl.addWidget(QLabel("Субтитры:"))
         tl.addWidget(self.sub_track_combo)
 
@@ -1139,16 +1149,28 @@ class KraiMainWindow(QMainWindow):
         self.repeat_btn.setText({"off": "🔁", "all": "🔁 Все", "one": "🔂 1"}[self.repeat_mode])
 
     def on_tracks_updated(self, audio_tracks: list, sub_tracks: list):
+        # VLC track lists can refresh more than once after opening a file.
+        # Keep the actual active track selected and never send transient combo
+        # changes back to VLC while rebuilding the controls.
+        current_audio = self.engine.get_current_audio_track()
+        current_subtitle = self.engine.get_current_subtitle_track()
+
         self.audio_track_combo.blockSignals(True)
         self.audio_track_combo.clear()
         for tid, name in audio_tracks:
             self.audio_track_combo.addItem(name, tid)
+        audio_index = self.audio_track_combo.findData(current_audio)
+        if audio_index >= 0:
+            self.audio_track_combo.setCurrentIndex(audio_index)
         self.audio_track_combo.blockSignals(False)
 
         self.sub_track_combo.blockSignals(True)
         self.sub_track_combo.clear()
         for tid, name in sub_tracks:
             self.sub_track_combo.addItem(name, tid)
+        subtitle_index = self.sub_track_combo.findData(current_subtitle)
+        if subtitle_index >= 0:
+            self.sub_track_combo.setCurrentIndex(subtitle_index)
         self.sub_track_combo.blockSignals(False)
 
     def dialog_load_subtitle(self):
