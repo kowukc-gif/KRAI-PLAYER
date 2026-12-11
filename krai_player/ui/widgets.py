@@ -43,7 +43,7 @@ class NeonVisualizerWidget(QWidget):
         self.update()
 
     def set_mode(self,mode):
-        self.mode=mode if mode in ("spectrum","bass","liquid") else "spectrum"
+        self.mode=mode if mode in ("spectrum","mirror","circular","bass","liquid") else "spectrum"
         self.update()
 
     def update_bars(self,values):
@@ -199,6 +199,8 @@ class ImmersiveVisualizerWindow(QWidget):
         top.addWidget(brand); top.addStretch()
         self.mode_combo=QComboBox()
         self.mode_combo.addItem("Spectrum","spectrum")
+        self.mode_combo.addItem("Mirror Spectrum","mirror")
+        self.mode_combo.addItem("Circular Orbit","circular")
         self.mode_combo.addItem("Bass Pulse","bass")
         self.mode_combo.addItem("Liquid Waves","liquid")
         self.mode_combo.setCurrentIndex(max(0,self.mode_combo.findData(mode)))
