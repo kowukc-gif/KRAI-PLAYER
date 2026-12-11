@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QFrame, QStackedWidget, QLineEdit, QComboBox, QSlider, QFileDialog,
     QScrollArea, QGridLayout, QListWidget, QListWidgetItem, QInputDialog, QCheckBox,
-    QMenu, QDialog, QFormLayout, QDialogButtonBox, QKeySequenceEdit, QMessageBox
+    QMenu, QDialog, QFormLayout, QDialogButtonBox, QKeySequenceEdit, QMessageBox, QSplitter
 )
 from ..core.database import MediaDatabase
 from ..core.metadata import extract_metadata, classify_file, LibraryScannerWorker
@@ -410,6 +410,11 @@ class KraiMainWindow(QMainWindow):
     def _build_video_page(self) -> QWidget:
         page = QWidget()
         lay = QVBoxLayout(page)
+        lay.setContentsMargins(8, 8, 8, 8)
+        self.video_splitter = QSplitter(Qt.Vertical, page)
+        self.video_splitter.setObjectName("VideoWorkspaceSplitter")
+        self.video_splitter.setChildrenCollapsible(False)
+        self.video_splitter.setHandleWidth(8)
         self.video_surface = VideoSurface(
             self.toggle_fullscreen, self.show_video_context_menu
         )
@@ -419,8 +424,12 @@ class KraiMainWindow(QMainWindow):
         self._video_page_layout = lay
         self._video_page_margins = lay.contentsMargins()
         self._video_page_spacing = lay.spacing()
-        lay.addWidget(self.video_surface, 3)
+        self.video_splitter.addWidget(self.video_surface)
 
+        self._video_controls_container = QWidget()
+        controls_layout = QVBoxLayout(self._video_controls_container)
+        controls_layout.setContentsMargins(0, 0, 0, 0)
+        controls_layout.setSpacing(8)
         tools = QFrame()
         tools.setProperty("class", "GlassPanel")
         tl = QHBoxLayout(tools)
@@ -464,7 +473,7 @@ class KraiMainWindow(QMainWindow):
         fs_btn.clicked.connect(self.toggle_fullscreen)
         tl.addWidget(fs_btn)
         self._video_tools_panel = tools
-        lay.addWidget(tools)
+        controls_layout.addWidget(tools)
 
         picture = QFrame()
         picture.setProperty("class", "GlassPanel")
@@ -513,7 +522,7 @@ class KraiMainWindow(QMainWindow):
         picture_row.addWidget(self.zoom_combo)
         picture_row.addStretch()
         self._video_picture_panel = picture
-        lay.addWidget(picture)
+        controls_layout.addWidget(picture)
 
         adjustments = QFrame()
         adjustments.setProperty("class", "GlassPanel")
@@ -534,7 +543,7 @@ class KraiMainWindow(QMainWindow):
         reset_picture_btn.clicked.connect(self.reset_video_picture)
         adj_row.addWidget(reset_picture_btn)
         self._video_adjustments_panel = adjustments
-        lay.addWidget(adjustments)
+        controls_layout.addWidget(adjustments)
 
         self.video_scroll = QScrollArea()
         self.video_scroll.setWidgetResizable(True)
@@ -543,7 +552,12 @@ class KraiMainWindow(QMainWindow):
         self.video_grid = QGridLayout(vhost)
         self.video_grid.setSpacing(14)
         self.video_scroll.setWidget(vhost)
-        lay.addWidget(self.video_scroll, 2)
+        controls_layout.addWidget(self.video_scroll, 1)
+        self.video_splitter.addWidget(self._video_controls_container)
+        self.video_splitter.setStretchFactor(0, 4)
+        self.video_splitter.setStretchFactor(1, 1)
+        self.video_splitter.setSizes([560, 260])
+        lay.addWidget(self.video_splitter, 1)
         return page
 
     def _build_music_page(self) -> QWidget:
@@ -1486,10 +1500,7 @@ class KraiMainWindow(QMainWindow):
             self.sort_combo,
             self.chk_favorites_only,
             self.transport_bar,
-            self._video_tools_panel,
-            self._video_picture_panel,
-            self._video_adjustments_panel,
-            self.video_scroll,
+            self._video_controls_container,
         ]
         for widget in self._fullscreen_widgets:
             widget.hide()
