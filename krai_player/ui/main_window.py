@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QFrame, QStackedWidget, QLineEdit, QComboBox, QSlider, QFileDialog,
     QScrollArea, QGridLayout, QListWidget, QListWidgetItem, QInputDialog, QCheckBox,
-    QMenu, QDialog, QFormLayout, QDialogButtonBox, QKeySequenceEdit
+    QMenu, QDialog, QFormLayout, QDialogButtonBox, QKeySequenceEdit, QMessageBox
 )
 from ..core.database import MediaDatabase
 from ..core.metadata import extract_metadata, classify_file, LibraryScannerWorker
@@ -147,6 +147,10 @@ class KraiMainWindow(QMainWindow):
         self._mini_player: WinampMiniPlayer | None = None
         self._show_remaining_time = False
         self._closing = False
+        self._progress_save_timer = QTimer(self)
+        self._progress_save_timer.setInterval(5000)
+        self._progress_save_timer.timeout.connect(self._save_playback_progress)
+        self._progress_save_timer.start()
 
         self.setWindowTitle("KRAI PLAYER — Premium Glass Edition")
         self.resize(1380, 860)
@@ -584,7 +588,7 @@ class KraiMainWindow(QMainWindow):
         pl = QVBoxLayout(panel)
         pl.setSpacing(14)
 
-        self.chk_resume = QCheckBox("Запоминать позицию видео и продолжать с места остановки")
+        self.chk_resume = QCheckBox("Запоминать позицию аудио и видео и продолжать с места остановки")
         self.chk_resume.setChecked(self.db.get_setting("resume_playback", "1") == "1")
         self.chk_resume.toggled.connect(lambda v: self.db.set_setting("resume_playback", "1" if v else "0"))
         pl.addWidget(self.chk_resume)
@@ -975,6 +979,9 @@ class KraiMainWindow(QMainWindow):
         NeonToast(self, "Добавлено в избранное" if is_favorite else "Убрано из избранного")
 
     def play_media_item(self, item: dict, queue: list[dict] | None = None):
+        requested_path = os.path.normpath(item["file_path"])
+        if self.engine.current_path and os.path.normpath(self.engine.current_path) != requested_path:
+            self._save_playback_progress()
         if queue is not None:
             self.play_queue = queue
         elif not any(x["file_path"] == item["file_path"] for x in self.play_queue):
@@ -984,7 +991,20 @@ class KraiMainWindow(QMainWindow):
                 self.queue_index = i
                 break
         db_item = self.db.get_media_by_path(item["file_path"]) or item
-        resume_ms = int(db_item.get("last_position_ms", 0)) if self.db.get_setting("resume_playback", "1") == "1" and db_item.get("media_type") == "video" else 0
+        resume_enabled = self.db.get_setting("resume_playback", "1") == "1"
+        resume_ms = max(0, int(db_item.get("last_position_ms", 0))) if resume_enabled else 0
+        if resume_ms >= 5000:
+            resume_box = QMessageBox(self)
+            resume_box.setWindowTitle("Продолжить воспроизведение")
+            resume_box.setText(f"Продолжить «{db_item.get('title', os.path.basename(db_item['file_path']))}» с места остановки ({format_ms(resume_ms)})?")
+            continue_button = resume_box.addButton("Продолжить", QMessageBox.AcceptRole)
+            start_button = resume_box.addButton("С начала", QMessageBox.DestructiveRole)
+            resume_box.setDefaultButton(continue_button)
+            resume_box.exec()
+            if resume_box.clickedButton() != continue_button:
+                resume_ms = 0
+                self.db.update_playback_progress(db_item["file_path"], 0, int(db_item.get("duration_ms", 0)))
+        self._last_saved_pos = 0
         if db_item.get("media_type") == "video":
             self.switch_page("video")
             self.engine.set_video_output(int(self.video_surface.winId()))
@@ -1042,8 +1062,21 @@ class KraiMainWindow(QMainWindow):
         self.cur_time_lbl.setText(self.format_time_display(cur_ms, dur_ms))
         self.tot_time_lbl.setText(format_ms(dur_ms))
         if abs(cur_ms - self._last_saved_pos) >= 5000 and self.engine.current_path:
-            self._last_saved_pos = cur_ms
-            self.db.update_playback_progress(self.engine.current_path, cur_ms, dur_ms)
+            self._save_playback_progress(cur_ms, dur_ms)
+
+    def _save_playback_progress(self, position_ms: int | None = None, duration_ms: int | None = None):
+        """Persist the current audio/video position for crash recovery and normal exit."""
+        if not getattr(self, "engine", None) or not self.engine.current_path:
+            return
+        if position_ms is None:
+            position_ms = self.engine.get_position_ms()
+        if duration_ms is None:
+            duration_ms = self.engine.get_duration_ms()
+        if duration_ms <= 0:
+            return
+        position_ms = max(0, int(position_ms))
+        self.db.update_playback_progress(self.engine.current_path, position_ms, int(duration_ms))
+        self._last_saved_pos = position_ms
 
     def on_engine_media_loaded(self, info: dict):
         self.now_title_lbl.setText(info.get("title", "Без названия"))
@@ -1369,8 +1402,8 @@ class KraiMainWindow(QMainWindow):
 
     def closeEvent(self, event):
         self._closing = True
-        if self.engine.current_path:
-            self.db.update_playback_progress(self.engine.current_path, self.engine.get_position_ms(), self.engine.get_duration_ms())
+        self._progress_save_timer.stop()
+        self._save_playback_progress()
         if self._mini_player:
             self._mini_player.close()
         self.engine.release()
