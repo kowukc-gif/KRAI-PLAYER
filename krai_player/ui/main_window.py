@@ -2,12 +2,13 @@ import os
 import json
 import random
 import re
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QIcon, QPixmap, QKeySequence, QShortcut, QDragEnterEvent, QDropEvent
+from PySide6.QtCore import Qt, QTimer, QPropertyAnimation, QEasingCurve
+from PySide6.QtGui import QIcon, QPixmap, QKeySequence, QShortcut, QDragEnterEvent, QDropEvent, QCursor
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QFrame, QStackedWidget, QLineEdit, QComboBox, QSlider, QFileDialog,
-    QScrollArea, QGridLayout, QListWidget, QListWidgetItem, QInputDialog, QCheckBox, QMenu
+    QScrollArea, QGridLayout, QListWidget, QListWidgetItem, QInputDialog,
+    QCheckBox, QMenu, QGraphicsOpacityEffect
 )
 from ..core.database import MediaDatabase
 from ..core.metadata import extract_metadata, classify_file, LibraryScannerWorker
@@ -41,11 +42,129 @@ class VideoSurface(QWidget):
 
 
 class FullscreenWindow(QWidget):
-    """Top-level fullscreen host that returns control instead of being destroyed."""
+    """Fullscreen video host with an auto-hidden, mouse-triggered control overlay."""
+
+    CONTROLS_HEIGHT = 154
+    BOTTOM_HOTZONE = 180
+    HIDE_DELAY_MS = 2200
 
     def __init__(self, exit_callback, parent=None):
         super().__init__(parent, Qt.Window)
         self._exit_callback = exit_callback
+        self._controls_overlay = None
+        self._controls_effect = None
+        self._controls_animation = None
+        self._hide_after_fade = False
+        self._last_cursor_position = None
+
+        self._hide_controls_timer = QTimer(self)
+        self._hide_controls_timer.setSingleShot(True)
+        self._hide_controls_timer.timeout.connect(self._hide_controls_if_idle)
+
+        # Polling the global cursor also works when VLC owns a native child HWND
+        # and Qt does not receive ordinary mouse-move events from the video area.
+        self._cursor_poll_timer = QTimer(self)
+        self._cursor_poll_timer.setInterval(80)
+        self._cursor_poll_timer.timeout.connect(self._poll_cursor_position)
+
+    def set_controls_overlay(self, overlay):
+        self._controls_overlay = overlay
+        overlay.setParent(self)
+        overlay.setGeometry(
+            0,
+            max(0, self.height() - self.CONTROLS_HEIGHT),
+            self.width(),
+            self.CONTROLS_HEIGHT,
+        )
+        overlay.hide()
+
+        self._controls_effect = QGraphicsOpacityEffect(overlay)
+        self._controls_effect.setOpacity(0.0)
+        overlay.setGraphicsEffect(self._controls_effect)
+
+        self._controls_animation = QPropertyAnimation(self._controls_effect, b"opacity", self)
+        self._controls_animation.setDuration(190)
+        self._controls_animation.setEasingCurve(QEasingCurve.OutCubic)
+        self._controls_animation.finished.connect(self._on_controls_fade_finished)
+
+    def start_mouse_tracking(self):
+        self._last_cursor_position = QCursor.pos()
+        self._cursor_poll_timer.start()
+
+    def stop_mouse_tracking(self):
+        self._cursor_poll_timer.stop()
+        self._hide_controls_timer.stop()
+        if self._controls_animation:
+            self._controls_animation.stop()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self._controls_overlay:
+            self._controls_overlay.setGeometry(
+                0,
+                max(0, self.height() - self.CONTROLS_HEIGHT),
+                self.width(),
+                self.CONTROLS_HEIGHT,
+            )
+            self._controls_overlay.raise_()
+
+    def _poll_cursor_position(self):
+        position = QCursor.pos()
+        if position == self._last_cursor_position:
+            return
+
+        self._last_cursor_position = position
+        local_position = self.mapFromGlobal(position)
+        if not self.rect().contains(local_position):
+            return
+
+        in_bottom_hotzone = local_position.y() >= self.height() - self.BOTTOM_HOTZONE
+        in_visible_controls = (
+            self._controls_overlay is not None
+            and self._controls_overlay.isVisible()
+            and self._controls_overlay.geometry().contains(local_position)
+        )
+        if in_bottom_hotzone or in_visible_controls:
+            self._show_controls()
+            self._hide_controls_timer.start(self.HIDE_DELAY_MS)
+
+    def _show_controls(self):
+        if not self._controls_overlay:
+            return
+
+        self._hide_after_fade = False
+        self._hide_controls_timer.stop()
+        if not self._controls_overlay.isVisible():
+            self._controls_overlay.show()
+            self._controls_overlay.raise_()
+
+        if self._controls_animation:
+            self._controls_animation.stop()
+            self._controls_animation.setStartValue(self._controls_effect.opacity())
+            self._controls_animation.setEndValue(1.0)
+            self._controls_animation.start()
+
+    def _hide_controls_if_idle(self):
+        if not self._controls_overlay or not self._controls_overlay.isVisible():
+            return
+
+        local_position = self.mapFromGlobal(QCursor.pos())
+        if self._controls_overlay.geometry().contains(local_position):
+            self._hide_controls_timer.start(900)
+            return
+
+        self._hide_after_fade = True
+        if self._controls_animation:
+            self._controls_animation.stop()
+            self._controls_animation.setStartValue(self._controls_effect.opacity())
+            self._controls_animation.setEndValue(0.0)
+            self._controls_animation.start()
+        else:
+            self._controls_overlay.hide()
+
+    def _on_controls_fade_finished(self):
+        if self._hide_after_fade and self._controls_effect and self._controls_effect.opacity() <= 0.01:
+            self._controls_overlay.hide()
 
     def closeEvent(self, event):
         event.ignore()
@@ -501,6 +620,150 @@ class KraiMainWindow(QMainWindow):
         tl.addLayout(vol)
         parent_layout.addWidget(self.transport_bar)
 
+    def _build_fullscreen_controls(self, parent):
+        """Create a separate transport panel shown only when the cursor approaches the bottom."""
+        panel = QFrame(parent)
+        panel.setObjectName("FullscreenControls")
+        panel.setStyleSheet("""
+            QFrame#FullscreenControls {
+                background-color: rgba(15, 21, 27, 238);
+                border-top: 1px solid rgba(220, 232, 241, 0.42);
+            }
+            QFrame#FullscreenControls QLabel {
+                color: #E8EEF3;
+                background: transparent;
+                border: none;
+            }
+            QFrame#FullscreenControls QLabel#FullscreenMediaTitle {
+                color: #F7FAFC;
+                font-size: 13px;
+                font-weight: 700;
+            }
+            QFrame#FullscreenControls QPushButton {
+                min-height: 34px;
+                padding-left: 12px;
+                padding-right: 12px;
+                border-radius: 9px;
+            }
+            QFrame#FullscreenControls QSlider::groove:horizontal {
+                height: 5px;
+                background: rgba(160, 174, 186, 0.34);
+                border-radius: 2px;
+            }
+            QFrame#FullscreenControls QSlider::sub-page:horizontal {
+                background: #D7E0E7;
+                border-radius: 2px;
+            }
+            QFrame#FullscreenControls QSlider::handle:horizontal {
+                width: 13px;
+                margin: -5px 0;
+                border-radius: 6px;
+                background: #F4F7F9;
+                border: 1px solid #9EABB5;
+            }
+        """)
+
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(26, 10, 26, 9)
+        layout.setSpacing(6)
+
+        header = QHBoxLayout()
+        self.fullscreen_title_lbl = QLabel("KRAI PLAYER")
+        self.fullscreen_title_lbl.setObjectName("FullscreenMediaTitle")
+        header.addWidget(self.fullscreen_title_lbl, 1)
+
+        more_btn = QPushButton("⋯")
+        more_btn.setProperty("class", "NeonSecondary")
+        more_btn.setToolTip("Настройки видео, аудиодорожки и субтитры")
+        more_btn.clicked.connect(lambda: self.show_video_context_menu(QCursor.pos()))
+        header.addWidget(more_btn)
+
+        exit_btn = QPushButton("⛶")
+        exit_btn.setProperty("class", "NeonSecondary")
+        exit_btn.setToolTip("Выйти из полноэкранного режима (Esc)")
+        exit_btn.clicked.connect(self.exit_fullscreen)
+        header.addWidget(exit_btn)
+        layout.addLayout(header)
+
+        seek_row = QHBoxLayout()
+        self.fullscreen_cur_time_lbl = QLabel("00:00")
+        self.fullscreen_seek_slider = QSlider(Qt.Horizontal)
+        self.fullscreen_seek_slider.setRange(0, 1000)
+        self.fullscreen_seek_slider.setMinimumWidth(240)
+        self.fullscreen_seek_slider.sliderPressed.connect(
+            lambda: setattr(self, "_is_seeking", True)
+        )
+        self.fullscreen_seek_slider.sliderReleased.connect(self.on_fullscreen_seek_released)
+        self.fullscreen_tot_time_lbl = QLabel("00:00")
+        seek_row.addWidget(self.fullscreen_cur_time_lbl)
+        seek_row.addWidget(self.fullscreen_seek_slider, 1)
+        seek_row.addWidget(self.fullscreen_tot_time_lbl)
+        layout.addLayout(seek_row)
+
+        transport = QHBoxLayout()
+        transport.addStretch()
+
+        previous_btn = QPushButton("⏮")
+        previous_btn.setProperty("class", "TransportBtn")
+        previous_btn.setToolTip("Предыдущий файл")
+        previous_btn.clicked.connect(self.play_previous)
+        transport.addWidget(previous_btn)
+
+        self.fullscreen_play_pause_btn = QPushButton("▶")
+        self.fullscreen_play_pause_btn.setProperty("class", "PlayHeroBtn")
+        self.fullscreen_play_pause_btn.setToolTip("Пауза / Продолжить")
+        self.fullscreen_play_pause_btn.clicked.connect(self.engine.toggle_play_pause)
+        transport.addWidget(self.fullscreen_play_pause_btn)
+
+        next_btn = QPushButton("⏭")
+        next_btn.setProperty("class", "TransportBtn")
+        next_btn.setToolTip("Следующий файл")
+        next_btn.clicked.connect(self.play_next)
+        transport.addWidget(next_btn)
+
+        self.fullscreen_repeat_btn = QPushButton("🔁")
+        self.fullscreen_repeat_btn.setProperty("class", "TransportBtn")
+        self.fullscreen_repeat_btn.setToolTip("Режим повтора")
+        self.fullscreen_repeat_btn.clicked.connect(self.cycle_repeat_mode)
+        transport.addWidget(self.fullscreen_repeat_btn)
+
+        transport.addStretch()
+
+        self.fullscreen_mute_btn = QPushButton("🔊")
+        self.fullscreen_mute_btn.setProperty("class", "TransportBtn")
+        self.fullscreen_mute_btn.setToolTip("Включить / выключить звук")
+        self.fullscreen_mute_btn.clicked.connect(self.toggle_mute)
+        transport.addWidget(self.fullscreen_mute_btn)
+
+        self.fullscreen_vol_slider = QSlider(Qt.Horizontal)
+        self.fullscreen_vol_slider.setRange(0, 125)
+        self.fullscreen_vol_slider.setFixedWidth(126)
+        self.fullscreen_vol_slider.valueChanged.connect(self.on_volume_changed)
+        transport.addWidget(self.fullscreen_vol_slider)
+
+        self.fullscreen_vol_lbl = QLabel("80%")
+        self.fullscreen_vol_lbl.setMinimumWidth(38)
+        transport.addWidget(self.fullscreen_vol_lbl)
+        layout.addLayout(transport)
+
+        self.fullscreen_vol_slider.blockSignals(True)
+        self.fullscreen_vol_slider.setValue(self.vol_slider.value())
+        self.fullscreen_vol_slider.blockSignals(False)
+        self.fullscreen_play_pause_btn.setText(self.play_pause_btn.text())
+        self.fullscreen_mute_btn.setText(self.mute_btn.text())
+        self.fullscreen_repeat_btn.setText(self.repeat_btn.text())
+        self.fullscreen_vol_lbl.setText(f"{self.vol_slider.value()}%")
+        self.fullscreen_title_lbl.setText(self.now_title_lbl.text())
+        return panel
+
+    def on_fullscreen_seek_released(self):
+        self._is_seeking = False
+        duration = self.engine.get_duration_ms()
+        if duration > 0:
+            self.engine.seek_ms(
+                int((self.fullscreen_seek_slider.value() / 1000.0) * duration)
+            )
+
     def _connect_signals(self):
         self.engine.state_changed.connect(self.on_engine_state_changed)
         self.engine.position_changed.connect(self.on_engine_position_changed)
@@ -640,7 +903,10 @@ class KraiMainWindow(QMainWindow):
         self.play_media_item(self.play_queue[self.queue_index], queue=self.play_queue)
 
     def on_engine_state_changed(self, state: str):
-        self.play_pause_btn.setText("⏸" if state == "playing" else "▶")
+        play_text = "⏸" if state == "playing" else "▶"
+        self.play_pause_btn.setText(play_text)
+        if getattr(self, "fullscreen_play_pause_btn", None):
+            self.fullscreen_play_pause_btn.setText(play_text)
         if state == "ended":
             if self.repeat_mode == "one" and self.engine.current_path:
                 self.engine.load_and_play(self.engine.current_path, self.engine.current_media_info, 0)
@@ -649,9 +915,15 @@ class KraiMainWindow(QMainWindow):
 
     def on_engine_position_changed(self, cur_ms: int, dur_ms: int):
         if not self._is_seeking and dur_ms > 0:
-            self.seek_slider.setValue(int((cur_ms / dur_ms) * 1000))
+            value = int((cur_ms / dur_ms) * 1000)
+            self.seek_slider.setValue(value)
+            if getattr(self, "fullscreen_seek_slider", None):
+                self.fullscreen_seek_slider.setValue(value)
         self.cur_time_lbl.setText(format_ms(cur_ms))
         self.tot_time_lbl.setText(format_ms(dur_ms))
+        if getattr(self, "fullscreen_cur_time_lbl", None):
+            self.fullscreen_cur_time_lbl.setText(format_ms(cur_ms))
+            self.fullscreen_tot_time_lbl.setText(format_ms(dur_ms))
         if abs(cur_ms - self._last_saved_pos) >= 5000 and self.engine.current_path:
             self._last_saved_pos = cur_ms
             self.db.update_playback_progress(self.engine.current_path, cur_ms, dur_ms)
@@ -662,6 +934,8 @@ class KraiMainWindow(QMainWindow):
         self.video_meta_lbl.setText(f"🎬 {info.get('title', '')} {info.get('resolution', '')}")
         self.music_title_lbl.setText(info.get("title", ""))
         self.music_artist_lbl.setText(info.get("artist", ""))
+        if getattr(self, "fullscreen_title_lbl", None):
+            self.fullscreen_title_lbl.setText(info.get("title", "KRAI PLAYER"))
 
     def on_seek_released(self):
         self._is_seeking = False
@@ -672,12 +946,25 @@ class KraiMainWindow(QMainWindow):
     def on_volume_changed(self, val: int):
         self.engine.set_volume(val)
         self.vol_lbl.setText(f"{val}%")
+        if self.vol_slider.value() != val:
+            self.vol_slider.blockSignals(True)
+            self.vol_slider.setValue(val)
+            self.vol_slider.blockSignals(False)
+        if getattr(self, "fullscreen_vol_slider", None):
+            if self.fullscreen_vol_slider.value() != val:
+                self.fullscreen_vol_slider.blockSignals(True)
+                self.fullscreen_vol_slider.setValue(val)
+                self.fullscreen_vol_slider.blockSignals(False)
+            self.fullscreen_vol_lbl.setText(f"{val}%")
         self.db.set_setting("volume", str(val))
 
     def toggle_mute(self):
         m = not self.engine.is_muted()
         self.engine.set_mute(m)
-        self.mute_btn.setText("🔇" if m else "🔊")
+        icon = "🔇" if m else "🔊"
+        self.mute_btn.setText(icon)
+        if getattr(self, "fullscreen_mute_btn", None):
+            self.fullscreen_mute_btn.setText(icon)
 
     def toggle_shuffle(self):
         self.shuffle_enabled = not self.shuffle_enabled
@@ -687,7 +974,10 @@ class KraiMainWindow(QMainWindow):
         order = ["off", "all", "one"]
         self.repeat_mode = order[(order.index(self.repeat_mode) + 1) % 3]
         self.db.set_setting("repeat_mode", self.repeat_mode)
-        self.repeat_btn.setText({"off": "🔁", "all": "🔁 Все", "one": "🔂 1"}[self.repeat_mode])
+        repeat_text = {"off": "🔁", "all": "🔁 Все", "one": "🔂 1"}[self.repeat_mode]
+        self.repeat_btn.setText(repeat_text)
+        if getattr(self, "fullscreen_repeat_btn", None):
+            self.fullscreen_repeat_btn.setText(repeat_text)
 
     def on_tracks_updated(self, audio_tracks: list, sub_tracks: list):
         self.audio_track_combo.blockSignals(True)
@@ -808,6 +1098,8 @@ class KraiMainWindow(QMainWindow):
         self.video_surface.setParent(self._fullscreen_window)
         self.video_surface.setMinimumSize(0, 0)
         fullscreen_layout.addWidget(self.video_surface)
+        self._fullscreen_controls = self._build_fullscreen_controls(self._fullscreen_window)
+        self._fullscreen_window.set_controls_overlay(self._fullscreen_controls)
         self._fullscreen_window.setFocusPolicy(Qt.StrongFocus)
         self._fullscreen_escape = QShortcut(
             QKeySequence(Qt.Key_Escape),
@@ -817,6 +1109,7 @@ class KraiMainWindow(QMainWindow):
         self._fullscreen_window.showFullScreen()
         self.video_surface.show()
         self._is_fullscreen = True
+        self._fullscreen_window.start_mouse_tracking()
         QTimer.singleShot(250, self._bind_fullscreen_video_output)
 
     def _bind_fullscreen_video_output(self):
@@ -831,6 +1124,7 @@ class KraiMainWindow(QMainWindow):
         self._is_fullscreen = False
         window = getattr(self, "_fullscreen_window", None)
         if window:
+            window.stop_mouse_tracking()
             self.video_surface.hide()
             self.video_surface.setParent(self._video_page)
             self._video_page_layout.insertWidget(0, self.video_surface, 3)
@@ -839,6 +1133,7 @@ class KraiMainWindow(QMainWindow):
             window.deleteLater()
             self._fullscreen_window = None
             self._fullscreen_escape = None
+            self._fullscreen_controls = None
         self.video_surface.show()
         if getattr(self, "_window_was_maximized", False):
             self.showMaximized()
