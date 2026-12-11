@@ -1229,7 +1229,7 @@ class KraiMainWindow(QMainWindow):
             action.setData(self.audio_track_combo.itemData(index))
 
         subtitle_menu = menu.addMenu("Субтитры")
-        subtitle_menu.setEnabled(self.sub_track_combo.count() > 0)
+        subtitle_menu.setEnabled(True)
         for index in range(self.sub_track_combo.count()):
             action = subtitle_menu.addAction(self.sub_track_combo.itemText(index))
             action.setCheckable(True)
@@ -1289,13 +1289,13 @@ class KraiMainWindow(QMainWindow):
             self.engine.toggle_play_pause()
         elif chosen in audio_menu.actions():
             self.audio_track_combo.setCurrentIndex(audio_menu.actions().index(chosen))
-        elif chosen in subtitle_menu.actions():
-            self.sub_track_combo.setCurrentIndex(subtitle_menu.actions().index(chosen))
         elif chosen == subtitle_off_action:
             self.engine.set_subtitle_track(-1)
             subtitle_index = self.sub_track_combo.findData(-1)
             if subtitle_index >= 0:
                 self.sub_track_combo.setCurrentIndex(subtitle_index)
+        elif chosen in subtitle_menu.actions():
+            self.sub_track_combo.setCurrentIndex(subtitle_menu.actions().index(chosen))
         elif chosen == load_subtitle_action:
             self.dialog_load_subtitle()
         elif chosen in aspect_actions:
