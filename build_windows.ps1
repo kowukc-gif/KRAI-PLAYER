@@ -210,13 +210,13 @@ exit /b %errorlevel%
     & $BootloaderBuildCmd
     if ($LASTEXITCODE -ne 0) { throw "Building the RTSS-compatible PyInstaller bootloader failed." }
 
-    $CustomBootloader = Join-Path $PyInstallerSource.FullName "PyInstaller\bootloader\Windows-64bit\runw.exe"
+    $CustomBootloader = Join-Path $PyInstallerSource.FullName "PyInstaller\bootloader\Windows-64bit-intel\runw.exe"
     if (!(Test-Path $CustomBootloader)) { throw "The custom windowed PyInstaller bootloader was not created." }
     $InstalledPyInstaller = & $PythonExe -c "import pathlib, PyInstaller; print(pathlib.Path(PyInstaller.__file__).resolve().parent)"
     if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($InstalledPyInstaller)) {
         throw "Could not locate the installed PyInstaller package."
     }
-    $InstalledBootloader = Join-Path $InstalledPyInstaller "bootloader\Windows-64bit\runw.exe"
+    $InstalledBootloader = Join-Path $InstalledPyInstaller "bootloader\Windows-64bit-intel\runw.exe"
     if (!(Test-Path $InstalledBootloader)) { throw "The installed windowed PyInstaller bootloader was not found." }
     Copy-Item -LiteralPath $CustomBootloader -Destination $InstalledBootloader -Force
 
