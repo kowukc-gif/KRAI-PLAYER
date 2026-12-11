@@ -177,7 +177,7 @@ class KraiSplashScreen(QSplashScreen):
         painter.setPen(QColor("#F1F5F8"))
         painter.setFont(QFont("Segoe UI", 28, QFont.Black))
         painter.drawText(QRectF(0, 165, 560, 44), Qt.AlignCenter, "KRAI PLAYER")
-        painter.setPen(QColor("#C084FC"))
+        painter.setPen(QColor("#C7D2DC"))
         painter.setFont(QFont("Segoe UI", 11, QFont.DemiBold))
         painter.drawText(QRectF(0, 212, 560, 28), Qt.AlignCenter, "PREMIUM SILVER  •  WINDOWS x64")
         painter.end()
