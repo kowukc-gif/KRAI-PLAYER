@@ -1,0 +1,783 @@
+import os
+import json
+import random
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QIcon, QPixmap, QKeySequence, QShortcut, QDragEnterEvent, QDropEvent
+from PySide6.QtWidgets import (
+    QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
+    QFrame, QStackedWidget, QLineEdit, QComboBox, QSlider, QFileDialog,
+    QScrollArea, QGridLayout, QListWidget, QListWidgetItem, QInputDialog, QCheckBox
+)
+from ..core.database import MediaDatabase
+from ..core.metadata import extract_metadata, classify_file, LibraryScannerWorker
+from ..core.engine import KraiPlaybackEngine, EQ_PRESETS
+from .theme import BLACK_NEON_QSS
+from .widgets import apply_neon_glow, format_ms, NeonVisualizerWidget, MediaPosterCard, NeonToast
+
+
+class KraiMainWindow(QMainWindow):
+    def __init__(self, logo_path: str, initial_files: list[str] | None = None):
+        super().__init__()
+        self.logo_path = logo_path
+        self.db = MediaDatabase()
+        self.engine = KraiPlaybackEngine(self)
+        self.scanner: LibraryScannerWorker | None = None
+        self.play_queue: list[dict] = []
+        self.queue_index: int = -1
+        self.shuffle_enabled = self.db.get_setting("shuffle", "0") == "1"
+        self.repeat_mode = self.db.get_setting("repeat_mode", "off")
+        self._is_seeking = False
+        self._is_fullscreen = False
+        self._last_saved_pos = 0
+
+        self.setWindowTitle("KRAI PLAYER — Black Neon Edition")
+        self.resize(1380, 860)
+        if os.path.exists(logo_path):
+            self.setWindowIcon(QIcon(logo_path))
+        self.setAcceptDrops(True)
+        self.setStyleSheet(BLACK_NEON_QSS)
+
+        self._build_ui()
+        self._connect_signals()
+        self._setup_shortcuts()
+        self._restore_saved_settings()
+        self.refresh_all_views()
+
+        if self.db.get_setting("auto_scan_on_start", "1") == "1" and self.db.get_watched_folders():
+            QTimer.singleShot(700, lambda: self.start_folder_scan(self.db.get_watched_folders()))
+        if initial_files:
+            QTimer.singleShot(300, lambda: self.open_external_paths(initial_files))
+
+    def _build_ui(self):
+        central = QWidget()
+        central.setObjectName("CentralRoot")
+        self.setCentralWidget(central)
+        root = QVBoxLayout(central)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+
+        body = QHBoxLayout()
+        body.setContentsMargins(0, 0, 0, 0)
+        body.setSpacing(0)
+
+        self.sidebar = QFrame()
+        self.sidebar.setObjectName("Sidebar")
+        self.sidebar.setFixedWidth(245)
+        side_lay = QVBoxLayout(self.sidebar)
+        side_lay.setContentsMargins(16, 20, 16, 16)
+        side_lay.setSpacing(8)
+
+        brand = QHBoxLayout()
+        if os.path.exists(self.logo_path):
+            lbl = QLabel()
+            lbl.setPixmap(QPixmap(self.logo_path).scaled(42, 42, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+            brand.addWidget(lbl)
+        krai_lbl = QLabel("KRAI PLAYER")
+        krai_lbl.setStyleSheet("font-size: 18px; font-weight: 900; color: #FFFFFF;")
+        apply_neon_glow(krai_lbl, "#C084FC", 16)
+        brand.addWidget(krai_lbl)
+        side_lay.addLayout(brand)
+        side_lay.addSpacing(12)
+
+        self.nav_buttons = {}
+        for key, text in [
+            ("home", "⌂   Главная"),
+            ("video", "🎬   Видео"),
+            ("music", "🎵   Музыка"),
+            ("playlists", "≣   Плейлисты"),
+            ("library", "❖   Медиатека"),
+            ("settings", "⚙   Настройки"),
+        ]:
+            btn = QPushButton(text)
+            btn.setProperty("class", "NavBtn")
+            btn.clicked.connect(lambda checked=False, k=key: self.switch_page(k))
+            side_lay.addWidget(btn)
+            self.nav_buttons[key] = btn
+
+        side_lay.addStretch()
+        open_f = QPushButton("+ Открыть файл")
+        open_f.setProperty("class", "NeonPrimary")
+        open_f.clicked.connect(self.dialog_open_files)
+        side_lay.addWidget(open_f)
+
+        add_d = QPushButton("+ Добавить папку")
+        add_d.setProperty("class", "NeonSecondary")
+        add_d.clicked.connect(self.dialog_add_folder)
+        side_lay.addWidget(add_d)
+        body.addWidget(self.sidebar)
+
+        right_col = QVBoxLayout()
+        right_col.setContentsMargins(20, 16, 20, 12)
+        right_col.setSpacing(14)
+
+        top_bar = QHBoxLayout()
+        self.page_header_lbl = QLabel("Главная")
+        self.page_header_lbl.setStyleSheet("font-size: 24px; font-weight: 800; color: #FFFFFF;")
+        top_bar.addWidget(self.page_header_lbl)
+        top_bar.addStretch()
+
+        self.search_input = QLineEdit()
+        self.search_input.setPlaceholderText("🔍 Поиск фильмов, треков, исполнителей...")
+        self.search_input.setFixedWidth(340)
+        self.search_input.textChanged.connect(self.refresh_all_views)
+        top_bar.addWidget(self.search_input)
+
+        self.sort_combo = QComboBox()
+        for label, val in [
+            ("Сначала новые", "added_at_desc"),
+            ("По названию (А-Я)", "title_asc"),
+            ("По исполнителю", "artist_asc"),
+            ("По длительности", "duration_desc"),
+            ("Недавно открытые", "recent_desc"),
+        ]:
+            self.sort_combo.addItem(label, val)
+        self.sort_combo.currentIndexChanged.connect(self.refresh_all_views)
+        top_bar.addWidget(self.sort_combo)
+        right_col.addLayout(top_bar)
+
+        self.pages = QStackedWidget()
+        self.pages.addWidget(self._build_home_page())
+        self.pages.addWidget(self._build_video_page())
+        self.pages.addWidget(self._build_music_page())
+        self.pages.addWidget(self._build_playlists_page())
+        self.pages.addWidget(self._build_library_page())
+        self.pages.addWidget(self._build_settings_page())
+        right_col.addWidget(self.pages, 1)
+
+        body.addLayout(right_col, 1)
+        root.addLayout(body, 1)
+        self._build_transport_bar(root)
+        self.switch_page("home")
+
+    def _build_home_page(self) -> QWidget:
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        hero = QFrame()
+        hero.setProperty("class", "GlassPanel")
+        hl = QHBoxLayout(hero)
+        hl.addWidget(QLabel("KRAI PLAYER — Продолжите просмотр или выберите медиафайл"), 1)
+        b = QPushButton("▶ Продолжить последний")
+        b.setProperty("class", "NeonPrimary")
+        b.clicked.connect(self.play_most_recent)
+        hl.addWidget(b)
+        lay.addWidget(hero)
+
+        self.home_scroll = QScrollArea()
+        self.home_scroll.setWidgetResizable(True)
+        self.home_scroll.setStyleSheet("border: none; background: transparent;")
+        host = QWidget()
+        self.home_grid = QGridLayout(host)
+        self.home_grid.setSpacing(16)
+        self.home_scroll.setWidget(host)
+        lay.addWidget(self.home_scroll, 1)
+        return page
+
+    def _build_video_page(self) -> QWidget:
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        self.video_surface = QWidget()
+        self.video_surface.setMinimumHeight(340)
+        self.video_surface.setStyleSheet("background-color: #000000; border: 1px solid rgba(168,85,247,0.4); border-radius: 12px;")
+        self.video_surface.setAttribute(Qt.WA_NativeWindow, True)
+        lay.addWidget(self.video_surface, 3)
+
+        tools = QFrame()
+        tools.setProperty("class", "GlassPanel")
+        tl = QHBoxLayout(tools)
+        self.video_meta_lbl = QLabel("Видео не выбрано")
+        tl.addWidget(self.video_meta_lbl, 1)
+        self.audio_track_combo = QComboBox()
+        self.audio_track_combo.currentIndexChanged.connect(lambda: self.engine.set_audio_track(int(self.audio_track_combo.currentData() or -1)))
+        tl.addWidget(QLabel("Аудио:"))
+        tl.addWidget(self.audio_track_combo)
+
+        self.sub_track_combo = QComboBox()
+        self.sub_track_combo.currentIndexChanged.connect(lambda: self.engine.set_subtitle_track(int(self.sub_track_combo.currentData() or -1)))
+        tl.addWidget(QLabel("Субтитры:"))
+        tl.addWidget(self.sub_track_combo)
+
+        sub_btn = QPushButton("Файл SRT/ASS")
+        sub_btn.setProperty("class", "NeonSecondary")
+        sub_btn.clicked.connect(self.dialog_load_subtitle)
+        tl.addWidget(sub_btn)
+
+        self.rate_combo = QComboBox()
+        for r in ("0.5x", "0.75x", "1.0x", "1.25x", "1.5x", "2.0x"):
+            self.rate_combo.addItem(r, float(r.rstrip("x")))
+        self.rate_combo.setCurrentText("1.0x")
+        self.rate_combo.currentIndexChanged.connect(lambda: self.engine.set_rate(float(self.rate_combo.currentData() or 1.0)))
+        tl.addWidget(QLabel("Скорость:"))
+        tl.addWidget(self.rate_combo)
+
+        fs_btn = QPushButton("⛶ Полный экран")
+        fs_btn.setProperty("class", "NeonPrimary")
+        fs_btn.clicked.connect(self.toggle_fullscreen)
+        tl.addWidget(fs_btn)
+        lay.addWidget(tools)
+
+        self.video_scroll = QScrollArea()
+        self.video_scroll.setWidgetResizable(True)
+        self.video_scroll.setStyleSheet("border: none; background: transparent;")
+        vhost = QWidget()
+        self.video_grid = QGridLayout(vhost)
+        self.video_grid.setSpacing(14)
+        self.video_scroll.setWidget(vhost)
+        lay.addWidget(self.video_scroll, 2)
+        return page
+
+    def _build_music_page(self) -> QWidget:
+        page = QWidget()
+        lay = QHBoxLayout(page)
+        left = QFrame()
+        left.setProperty("class", "GlassPanel")
+        left.setFixedWidth(430)
+        ll = QVBoxLayout(left)
+
+        self.music_title_lbl = QLabel("Выберите трек")
+        self.music_title_lbl.setStyleSheet("font-size: 17px; font-weight: 800;")
+        self.music_artist_lbl = QLabel("KRAI PLAYER")
+        self.music_artist_lbl.setStyleSheet("color: #C084FC;")
+        ll.addWidget(self.music_title_lbl)
+        ll.addWidget(self.music_artist_lbl)
+
+        self.visualizer = NeonVisualizerWidget()
+        ll.addWidget(self.visualizer)
+
+        eq_top = QHBoxLayout()
+        eq_top.addWidget(QLabel("Эквалайзер (10 полос)"))
+        eq_top.addStretch()
+        self.eq_preset_combo = QComboBox()
+        for name in list(EQ_PRESETS.keys()) + ["Custom"]:
+            self.eq_preset_combo.addItem(name)
+        self.eq_preset_combo.currentTextChanged.connect(self.on_eq_preset_changed)
+        eq_top.addWidget(self.eq_preset_combo)
+        ll.addLayout(eq_top)
+
+        bands_row = QHBoxLayout()
+        self.eq_sliders = []
+        for i, fl in enumerate(["60", "170", "310", "600", "1K", "3K", "6K", "12K", "14K", "16K"]):
+            col = QVBoxLayout()
+            sl = QSlider(Qt.Vertical)
+            sl.setRange(-150, 150)
+            sl.setMinimumHeight(130)
+            sl.valueChanged.connect(lambda val, idx=i: self.on_eq_slider_moved(idx, val / 10.0))
+            col.addWidget(sl, 1, Qt.AlignHCenter)
+            col.addWidget(QLabel(fl), 0, Qt.AlignHCenter)
+            bands_row.addLayout(col)
+            self.eq_sliders.append(sl)
+        ll.addLayout(bands_row)
+        lay.addWidget(left)
+
+        right = QFrame()
+        right.setProperty("class", "GlassPanel")
+        rl = QVBoxLayout(right)
+        play_all = QPushButton("▶ Играть всё")
+        play_all.setProperty("class", "NeonPrimary")
+        play_all.clicked.connect(self.play_all_music)
+        rl.addWidget(play_all, 0, Qt.AlignRight)
+        self.music_list = QListWidget()
+        self.music_list.itemDoubleClicked.connect(self.on_music_item_double_clicked)
+        rl.addWidget(self.music_list, 1)
+        lay.addWidget(right, 1)
+        return page
+
+    def _build_playlists_page(self) -> QWidget:
+        page = QWidget()
+        lay = QHBoxLayout(page)
+        left = QFrame()
+        left.setProperty("class", "GlassPanel")
+        left.setFixedWidth(290)
+        ll = QVBoxLayout(left)
+        b_new = QPushButton("+ Создать плейлист")
+        b_new.setProperty("class", "NeonPrimary")
+        b_new.clicked.connect(self.dialog_create_playlist)
+        ll.addWidget(b_new)
+        self.playlists_list = QListWidget()
+        self.playlists_list.currentItemChanged.connect(self.on_playlist_selected)
+        ll.addWidget(self.playlists_list, 1)
+        b_del = QPushButton("Удалить плейлист")
+        b_del.setProperty("class", "NeonSecondary")
+        b_del.clicked.connect(self.delete_selected_playlist)
+        ll.addWidget(b_del)
+        lay.addWidget(left)
+
+        right = QFrame()
+        right.setProperty("class", "GlassPanel")
+        rl = QVBoxLayout(right)
+        self.pl_title_lbl = QLabel("Выберите плейлист")
+        rl.addWidget(self.pl_title_lbl)
+        self.playlist_tracks_list = QListWidget()
+        self.playlist_tracks_list.itemDoubleClicked.connect(self.on_playlist_track_double_clicked)
+        rl.addWidget(self.playlist_tracks_list, 1)
+        lay.addWidget(right, 1)
+        return page
+
+    def _build_library_page(self) -> QWidget:
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        bar = QFrame()
+        bar.setProperty("class", "GlassPanel")
+        bl = QHBoxLayout(bar)
+        b_add = QPushButton("+ Добавить папку")
+        b_add.setProperty("class", "NeonPrimary")
+        b_add.clicked.connect(self.dialog_add_folder)
+        b_scan = QPushButton("↻ Обновить библиотеку")
+        b_scan.setProperty("class", "NeonSecondary")
+        b_scan.clicked.connect(self.rescan_all_folders)
+        self.scan_status_lbl = QLabel("Медиатека готова")
+        bl.addWidget(b_add)
+        bl.addWidget(b_scan)
+        bl.addWidget(self.scan_status_lbl, 1)
+        lay.addWidget(bar)
+
+        self.library_scroll = QScrollArea()
+        self.library_scroll.setWidgetResizable(True)
+        self.library_scroll.setStyleSheet("border: none; background: transparent;")
+        lhost = QWidget()
+        self.library_grid = QGridLayout(lhost)
+        self.library_grid.setSpacing(14)
+        self.library_scroll.setWidget(lhost)
+        lay.addWidget(self.library_scroll, 1)
+        return page
+
+    def _build_settings_page(self) -> QWidget:
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        panel = QFrame()
+        panel.setProperty("class", "GlassPanel")
+        pl = QVBoxLayout(panel)
+        pl.setSpacing(14)
+
+        self.chk_resume = QCheckBox("Запоминать позицию видео и продолжать с места остановки")
+        self.chk_resume.setChecked(self.db.get_setting("resume_playback", "1") == "1")
+        self.chk_resume.toggled.connect(lambda v: self.db.set_setting("resume_playback", "1" if v else "0"))
+        pl.addWidget(self.chk_resume)
+
+        self.chk_autoscan = QCheckBox("Автоматически сканировать отслеживаемые папки при запуске")
+        self.chk_autoscan.setChecked(self.db.get_setting("auto_scan_on_start", "1") == "1")
+        self.chk_autoscan.toggled.connect(lambda v: self.db.set_setting("auto_scan_on_start", "1" if v else "0"))
+        pl.addWidget(self.chk_autoscan)
+
+        sc_row = QHBoxLayout()
+        sc_row.addWidget(QLabel("Масштабирование интерфейса:"))
+        self.scale_combo = QComboBox()
+        for label, val in [("100%", "1.0"), ("115%", "1.15"), ("130%", "1.30")]:
+            self.scale_combo.addItem(label, val)
+        idx = self.scale_combo.findData(self.db.get_setting("ui_scale", "1.0"))
+        if idx >= 0:
+            self.scale_combo.setCurrentIndex(idx)
+        self.scale_combo.currentIndexChanged.connect(lambda: self.db.set_setting("ui_scale", self.scale_combo.currentData()))
+        sc_row.addWidget(self.scale_combo)
+        sc_row.addStretch()
+        pl.addLayout(sc_row)
+
+        self.folders_list = QListWidget()
+        pl.addWidget(self.folders_list, 1)
+        lay.addWidget(panel)
+        return page
+
+    def _build_transport_bar(self, parent_layout: QVBoxLayout):
+        self.transport_bar = QFrame()
+        self.transport_bar.setObjectName("TransportBar")
+        self.transport_bar.setFixedHeight(92)
+        tl = QHBoxLayout(self.transport_bar)
+        tl.setContentsMargins(20, 10, 20, 10)
+
+        info = QVBoxLayout()
+        self.now_title_lbl = QLabel("KRAI PLAYER готов")
+        self.now_title_lbl.setStyleSheet("font-weight: 800; color: #FFFFFF;")
+        self.now_title_lbl.setFixedWidth(250)
+        self.now_sub_lbl = QLabel("Выберите файл")
+        self.now_sub_lbl.setStyleSheet("color: #B794F4;")
+        self.now_sub_lbl.setFixedWidth(250)
+        info.addWidget(self.now_title_lbl)
+        info.addWidget(self.now_sub_lbl)
+        tl.addLayout(info)
+
+        mid = QVBoxLayout()
+        btns = QHBoxLayout()
+        btns.addStretch()
+        self.shuffle_btn = QPushButton("🔀")
+        self.shuffle_btn.setProperty("class", "TransportBtn")
+        self.shuffle_btn.clicked.connect(self.toggle_shuffle)
+        btns.addWidget(self.shuffle_btn)
+
+        prev_btn = QPushButton("⏮")
+        prev_btn.setProperty("class", "TransportBtn")
+        prev_btn.clicked.connect(self.play_previous)
+        btns.addWidget(prev_btn)
+
+        self.play_pause_btn = QPushButton("▶")
+        self.play_pause_btn.setProperty("class", "PlayHeroBtn")
+        self.play_pause_btn.clicked.connect(self.engine.toggle_play_pause)
+        btns.addWidget(self.play_pause_btn)
+
+        next_btn = QPushButton("⏭")
+        next_btn.setProperty("class", "TransportBtn")
+        next_btn.clicked.connect(self.play_next)
+        btns.addWidget(next_btn)
+
+        self.repeat_btn = QPushButton("🔁")
+        self.repeat_btn.setProperty("class", "TransportBtn")
+        self.repeat_btn.clicked.connect(self.cycle_repeat_mode)
+        btns.addWidget(self.repeat_btn)
+        btns.addStretch()
+        mid.addLayout(btns)
+
+        seek = QHBoxLayout()
+        self.cur_time_lbl = QLabel("00:00")
+        self.seek_slider = QSlider(Qt.Horizontal)
+        self.seek_slider.setRange(0, 1000)
+        self.seek_slider.sliderPressed.connect(lambda: setattr(self, "_is_seeking", True))
+        self.seek_slider.sliderReleased.connect(self.on_seek_released)
+        self.tot_time_lbl = QLabel("00:00")
+        seek.addWidget(self.cur_time_lbl)
+        seek.addWidget(self.seek_slider, 1)
+        seek.addWidget(self.tot_time_lbl)
+        mid.addLayout(seek)
+        tl.addLayout(mid, 1)
+
+        vol = QHBoxLayout()
+        self.mute_btn = QPushButton("🔊")
+        self.mute_btn.setProperty("class", "TransportBtn")
+        self.mute_btn.clicked.connect(self.toggle_mute)
+        vol.addWidget(self.mute_btn)
+
+        self.vol_slider = QSlider(Qt.Horizontal)
+        self.vol_slider.setRange(0, 125)
+        self.vol_slider.setFixedWidth(110)
+        self.vol_slider.valueChanged.connect(self.on_volume_changed)
+        vol.addWidget(self.vol_slider)
+
+        self.vol_lbl = QLabel("80%")
+        vol.addWidget(self.vol_lbl)
+        tl.addLayout(vol)
+        parent_layout.addWidget(self.transport_bar)
+
+    def _connect_signals(self):
+        self.engine.state_changed.connect(self.on_engine_state_changed)
+        self.engine.position_changed.connect(self.on_engine_position_changed)
+        self.engine.media_loaded.connect(self.on_engine_media_loaded)
+        self.engine.tracks_updated.connect(self.on_tracks_updated)
+        self.engine.error_occurred.connect(lambda msg: NeonToast(self, msg, is_error=True))
+        self.engine.spectrum_updated.connect(self.visualizer.update_bars)
+
+    def _setup_shortcuts(self):
+        QShortcut(QKeySequence(Qt.Key_Space), self, activated=self.engine.toggle_play_pause)
+        QShortcut(QKeySequence(Qt.Key_Right), self, activated=lambda: self.engine.seek_relative_ms(10000))
+        QShortcut(QKeySequence(Qt.Key_Left), self, activated=lambda: self.engine.seek_relative_ms(-10000))
+        QShortcut(QKeySequence(Qt.Key_Up), self, activated=lambda: self.vol_slider.setValue(min(125, self.vol_slider.value() + 5)))
+        QShortcut(QKeySequence(Qt.Key_Down), self, activated=lambda: self.vol_slider.setValue(max(0, self.vol_slider.value() - 5)))
+        QShortcut(QKeySequence("M"), self, activated=self.toggle_mute)
+        QShortcut(QKeySequence("F"), self, activated=self.toggle_fullscreen)
+        QShortcut(QKeySequence(Qt.Key_Escape), self, activated=self.exit_fullscreen)
+
+    def _restore_saved_settings(self):
+        vol = int(self.db.get_setting("volume", "80"))
+        self.vol_slider.setValue(vol)
+        self.engine.set_volume(vol)
+        bands = json.loads(self.db.get_setting("eq_bands", "[0,0,0,0,0,0,0,0,0,0]"))
+        preamp = float(self.db.get_setting("eq_preamp", "0.0"))
+        for i, b in enumerate(bands[:10]):
+            self.eq_sliders[i].blockSignals(True)
+            self.eq_sliders[i].setValue(int(b * 10))
+            self.eq_sliders[i].blockSignals(False)
+        self.engine.set_equalizer(preamp, bands)
+
+    def switch_page(self, key: str):
+        mapping = {"home": 0, "video": 1, "music": 2, "playlists": 3, "library": 4, "settings": 5}
+        titles = {"home": "Главная", "video": "Видео", "music": "Музыка", "playlists": "Плейлисты", "library": "Медиатека", "settings": "Настройки"}
+        self.pages.setCurrentIndex(mapping.get(key, 0))
+        self.page_header_lbl.setText(titles.get(key, "KRAI PLAYER"))
+        for k, btn in self.nav_buttons.items():
+            btn.setProperty("active", "true" if k == key else "false")
+            btn.style().unpolish(btn)
+            btn.style().polish(btn)
+
+    def refresh_all_views(self):
+        search = self.search_input.text()
+        sort_by = self.sort_combo.currentData() or "added_at_desc"
+        self._populate_grid(self.home_grid, self.db.get_recent_media(12))
+        self._populate_grid(self.video_grid, self.db.get_all_media("video", search, sort_by))
+        self._populate_grid(self.library_grid, self.db.get_all_media(None, search, sort_by))
+
+        self.music_list.clear()
+        for track in self.db.get_all_media("audio", search, sort_by):
+            it = QListWidgetItem(f"🎵  {track['title']} — {track['artist']} [{format_ms(track['duration_ms'])}]")
+            it.setData(Qt.UserRole, track)
+            self.music_list.addItem(it)
+
+        self.playlists_list.clear()
+        for pl in self.db.get_playlists():
+            it = QListWidgetItem(f"≣  {pl['name']} ({pl['track_count']})")
+            it.setData(Qt.UserRole, pl)
+            self.playlists_list.addItem(it)
+
+        self.folders_list.clear()
+        for f in self.db.get_watched_folders():
+            self.folders_list.addItem(f)
+
+    def _populate_grid(self, grid: QGridLayout, items: list[dict]):
+        while grid.count():
+            child = grid.takeAt(0)
+            if child.widget():
+                child.widget().deleteLater()
+        for idx, item in enumerate(items):
+            card = MediaPosterCard(item)
+            card.play_requested.connect(self.play_media_item)
+            card.add_playlist_requested.connect(self.dialog_add_item_to_playlist)
+            card.change_cover_requested.connect(self.dialog_change_item_cover)
+            grid.addWidget(card, idx // 4, idx % 4)
+
+    def play_media_item(self, item: dict, queue: list[dict] | None = None):
+        if queue is not None:
+            self.play_queue = queue
+        elif not any(x["file_path"] == item["file_path"] for x in self.play_queue):
+            self.play_queue = self.db.get_all_media(item.get("media_type"))
+        for i, q in enumerate(self.play_queue):
+            if q["file_path"] == item["file_path"]:
+                self.queue_index = i
+                break
+        db_item = self.db.get_media_by_path(item["file_path"]) or item
+        resume_ms = int(db_item.get("last_position_ms", 0)) if self.db.get_setting("resume_playback", "1") == "1" and db_item.get("media_type") == "video" else 0
+        if db_item.get("media_type") == "video":
+            self.switch_page("video")
+            self.engine.set_video_output(int(self.video_surface.winId()))
+        else:
+            self.switch_page("music")
+        self.engine.load_and_play(db_item["file_path"], db_item, resume_ms=resume_ms)
+        self.db.mark_played(db_item["file_path"])
+
+    def play_most_recent(self):
+        rec = self.db.get_recent_media(1)
+        if rec:
+            self.play_media_item(rec[0])
+
+    def play_all_music(self):
+        tracks = self.db.get_all_media("audio")
+        if tracks:
+            self.play_media_item(tracks[0], queue=tracks)
+
+    def play_next(self):
+        if not self.play_queue:
+            return
+        self.queue_index = random.randint(0, len(self.play_queue) - 1) if self.shuffle_enabled else (self.queue_index + 1) % len(self.play_queue)
+        self.play_media_item(self.play_queue[self.queue_index], queue=self.play_queue)
+
+    def play_previous(self):
+        if not self.play_queue:
+            return
+        self.queue_index = (self.queue_index - 1) % len(self.play_queue)
+        self.play_media_item(self.play_queue[self.queue_index], queue=self.play_queue)
+
+    def on_engine_state_changed(self, state: str):
+        self.play_pause_btn.setText("⏸" if state == "playing" else "▶")
+        if state == "ended":
+            if self.repeat_mode == "one" and self.engine.current_path:
+                self.engine.load_and_play(self.engine.current_path, self.engine.current_media_info, 0)
+            elif self.repeat_mode == "all" or self.queue_index + 1 < len(self.play_queue):
+                self.play_next()
+
+    def on_engine_position_changed(self, cur_ms: int, dur_ms: int):
+        if not self._is_seeking and dur_ms > 0:
+            self.seek_slider.setValue(int((cur_ms / dur_ms) * 1000))
+        self.cur_time_lbl.setText(format_ms(cur_ms))
+        self.tot_time_lbl.setText(format_ms(dur_ms))
+        if abs(cur_ms - self._last_saved_pos) >= 5000 and self.engine.current_path:
+            self._last_saved_pos = cur_ms
+            self.db.update_playback_progress(self.engine.current_path, cur_ms, dur_ms)
+
+    def on_engine_media_loaded(self, info: dict):
+        self.now_title_lbl.setText(info.get("title", "Без названия"))
+        self.now_sub_lbl.setText(info.get("artist", ""))
+        self.video_meta_lbl.setText(f"🎬 {info.get('title', '')} {info.get('resolution', '')}")
+        self.music_title_lbl.setText(info.get("title", ""))
+        self.music_artist_lbl.setText(info.get("artist", ""))
+
+    def on_seek_released(self):
+        self._is_seeking = False
+        dur = self.engine.get_duration_ms()
+        if dur > 0:
+            self.engine.seek_ms(int((self.seek_slider.value() / 1000.0) * dur))
+
+    def on_volume_changed(self, val: int):
+        self.engine.set_volume(val)
+        self.vol_lbl.setText(f"{val}%")
+        self.db.set_setting("volume", str(val))
+
+    def toggle_mute(self):
+        m = not self.engine.is_muted()
+        self.engine.set_mute(m)
+        self.mute_btn.setText("🔇" if m else "🔊")
+
+    def toggle_shuffle(self):
+        self.shuffle_enabled = not self.shuffle_enabled
+        self.db.set_setting("shuffle", "1" if self.shuffle_enabled else "0")
+
+    def cycle_repeat_mode(self):
+        order = ["off", "all", "one"]
+        self.repeat_mode = order[(order.index(self.repeat_mode) + 1) % 3]
+        self.db.set_setting("repeat_mode", self.repeat_mode)
+        self.repeat_btn.setText({"off": "🔁", "all": "🔁 Все", "one": "🔂 1"}[self.repeat_mode])
+
+    def on_tracks_updated(self, audio_tracks: list, sub_tracks: list):
+        self.audio_track_combo.blockSignals(True)
+        self.audio_track_combo.clear()
+        for tid, name in audio_tracks:
+            self.audio_track_combo.addItem(name, tid)
+        self.audio_track_combo.blockSignals(False)
+
+        self.sub_track_combo.blockSignals(True)
+        self.sub_track_combo.clear()
+        for tid, name in sub_tracks:
+            self.sub_track_combo.addItem(name, tid)
+        self.sub_track_combo.blockSignals(False)
+
+    def dialog_load_subtitle(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Субтитры", "", "Субтитры (*.srt *.ass *.ssa *.sub *.vtt)")
+        if path and self.engine.add_subtitle_file(path):
+            NeonToast(self, f"Субтитры подключены: {os.path.basename(path)}")
+
+    def toggle_fullscreen(self):
+        if not self._is_fullscreen:
+            self.sidebar.hide()
+            self.transport_bar.hide()
+            self.showFullScreen()
+            self._is_fullscreen = True
+        else:
+            self.exit_fullscreen()
+
+    def exit_fullscreen(self):
+        if self._is_fullscreen:
+            self.showNormal()
+            self.sidebar.show()
+            self.transport_bar.show()
+            self._is_fullscreen = False
+
+    def on_eq_preset_changed(self, preset_name: str):
+        if preset_name in EQ_PRESETS:
+            preamp, bands = EQ_PRESETS[preset_name]
+            for i, val in enumerate(bands):
+                self.eq_sliders[i].blockSignals(True)
+                self.eq_sliders[i].setValue(int(val * 10))
+                self.eq_sliders[i].blockSignals(False)
+            self.engine.set_equalizer(preamp, bands)
+            self.db.set_setting("eq_preset", preset_name)
+            self.db.set_setting("eq_bands", json.dumps(bands))
+
+    def on_eq_slider_moved(self, band_idx: int, db_val: float):
+        bands = [sl.value() / 10.0 for sl in self.eq_sliders]
+        self.engine.set_equalizer(0.0, bands)
+        self.db.set_setting("eq_preset", "Custom")
+        self.db.set_setting("eq_bands", json.dumps(bands))
+
+    def dialog_open_files(self):
+        files, _ = QFileDialog.getOpenFileNames(self, "Открыть медиафайлы", "", "Медиафайлы (*.*)")
+        if files:
+            self.open_external_paths(files)
+
+    def open_external_paths(self, paths: list[str]):
+        added = []
+        for p in paths:
+            if os.path.isfile(p) and classify_file(p):
+                meta = extract_metadata(p)
+                self.db.upsert_media(meta)
+                added.append(self.db.get_media_by_path(p) or meta)
+            elif os.path.isdir(p):
+                self.db.add_watched_folder(p)
+                self.start_folder_scan([p])
+        self.refresh_all_views()
+        if added:
+            self.play_media_item(added[0], queue=added)
+
+    def dialog_add_folder(self):
+        folder = QFileDialog.getExistingDirectory(self, "Выберите папку медиатеки")
+        if folder:
+            self.db.add_watched_folder(folder)
+            self.start_folder_scan([folder])
+
+    def rescan_all_folders(self):
+        self.db.prune_missing_files()
+        folders = self.db.get_watched_folders()
+        if folders:
+            self.start_folder_scan(folders)
+
+    def start_folder_scan(self, folders: list[str]):
+        if self.scanner and self.scanner.isRunning():
+            return
+        self.scanner = LibraryScannerWorker(folders, self)
+        self.scanner.item_scanned.connect(self.db.upsert_media)
+        self.scanner.progress.connect(lambda pct, fn: self.scan_status_lbl.setText(f"Сканирование {pct}%: {fn}"))
+        self.scanner.finished_scan.connect(lambda cnt: (self.scan_status_lbl.setText(f"Готово: {cnt} файлов"), self.refresh_all_views()))
+        self.scanner.start()
+
+    def dialog_create_playlist(self):
+        name, ok = QInputDialog.getText(self, "Новый плейлист", "Название:")
+        if ok and name.strip():
+            self.db.create_playlist(name.strip())
+            self.refresh_all_views()
+
+    def delete_selected_playlist(self):
+        cur = self.playlists_list.currentItem()
+        if cur:
+            self.db.delete_playlist(cur.data(Qt.UserRole)["id"])
+            self.playlist_tracks_list.clear()
+            self.refresh_all_views()
+
+    def on_playlist_selected(self, current: QListWidgetItem | None):
+        if not current:
+            return
+        pl = current.data(Qt.UserRole)
+        self.pl_title_lbl.setText(f"Плейлист: {pl['name']}")
+        self.playlist_tracks_list.clear()
+        for item in self.db.get_playlist_items(pl["id"]):
+            li = QListWidgetItem(f"{item['title']} — {item['artist']}")
+            li.setData(Qt.UserRole, item)
+            self.playlist_tracks_list.addItem(li)
+
+    def on_playlist_track_double_clicked(self, item: QListWidgetItem):
+        if item.data(Qt.UserRole):
+            self.play_media_item(item.data(Qt.UserRole))
+
+    def on_music_item_double_clicked(self, item: QListWidgetItem):
+        if item.data(Qt.UserRole):
+            tracks = [self.music_list.item(i).data(Qt.UserRole) for i in range(self.music_list.count())]
+            self.play_media_item(item.data(Qt.UserRole), queue=tracks)
+
+    def dialog_add_item_to_playlist(self, item: dict):
+        pls = self.db.get_playlists()
+        if not pls:
+            name, ok = QInputDialog.getText(self, "Создать плейлист", "Введите название:")
+            if not ok or not name.strip():
+                return
+            pl_id = self.db.create_playlist(name.strip())
+        else:
+            chosen, ok = QInputDialog.getItem(self, "Плейлист", "Выберите плейлист:", [p["name"] for p in pls], 0, False)
+            if not ok:
+                return
+            pl_id = next(p["id"] for p in pls if p["name"] == chosen)
+        self.db.add_to_playlist(pl_id, item["id"])
+        self.refresh_all_views()
+        NeonToast(self, f"Добавлено в плейлист: {item['title']}")
+
+    def dialog_change_item_cover(self, item: dict):
+        img, _ = QFileDialog.getOpenFileName(self, "Обложка", "", "Изображения (*.png *.jpg *.jpeg *.webp)")
+        if img:
+            self.db.update_poster(item["id"], img)
+            self.refresh_all_views()
+            NeonToast(self, "Обложка обновлена")
+
+    def dragEnterEvent(self, event: QDragEnterEvent):
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+
+    def dropEvent(self, event: QDropEvent):
+        paths = [u.toLocalFile() for u in event.mimeData().urls() if u.isLocalFile()]
+        if paths:
+            self.open_external_paths(paths)
+
+    def closeEvent(self, event):
+        if self.engine.current_path:
+            self.db.update_playback_progress(self.engine.current_path, self.engine.get_position_ms(), self.engine.get_duration_ms())
+        self.engine.release()
+        super().closeEvent(event)
