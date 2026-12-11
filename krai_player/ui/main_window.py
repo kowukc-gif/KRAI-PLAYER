@@ -40,6 +40,18 @@ class VideoSurface(QWidget):
         super().mouseDoubleClickEvent(event)
 
 
+class FullscreenWindow(QWidget):
+    """Top-level fullscreen host that returns control instead of being destroyed."""
+
+    def __init__(self, exit_callback, parent=None):
+        super().__init__(parent, Qt.Window)
+        self._exit_callback = exit_callback
+
+    def closeEvent(self, event):
+        event.ignore()
+        self._exit_callback()
+
+
 class KraiMainWindow(QMainWindow):
     def __init__(self, logo_path: str, initial_files: list[str] | None = None):
         super().__init__()
@@ -785,8 +797,9 @@ class KraiMainWindow(QMainWindow):
             return
 
         # Reuse the same native video widget; do not create a second VLC target.
+        self._window_was_maximized = self.isMaximized()
         self._video_page_layout.removeWidget(self.video_surface)
-        self._fullscreen_window = QWidget(None, Qt.Window)
+        self._fullscreen_window = FullscreenWindow(self.exit_fullscreen)
         self._fullscreen_window.setWindowTitle("KRAI PLAYER — Видео")
         self._fullscreen_window.setStyleSheet("background-color: #000000;")
         self._fullscreen_window.setWindowFlag(Qt.FramelessWindowHint, True)
@@ -827,7 +840,10 @@ class KraiMainWindow(QMainWindow):
             self._fullscreen_window = None
             self._fullscreen_escape = None
         self.video_surface.show()
-        self.showNormal()
+        if getattr(self, "_window_was_maximized", False):
+            self.showMaximized()
+        else:
+            self.showNormal()
         self.raise_()
         self.activateWindow()
         QTimer.singleShot(180, lambda: self.engine.set_video_output(int(self.video_surface.winId())))
@@ -837,7 +853,7 @@ class KraiMainWindow(QMainWindow):
             return
 
         self._visualizer_layout.removeWidget(self.visualizer)
-        self._visualizer_fullscreen_window = QWidget(None, Qt.Window)
+        self._visualizer_fullscreen_window = FullscreenWindow(self.exit_visualizer_fullscreen)
         self._visualizer_fullscreen_window.setWindowTitle("KRAI PLAYER — Визуализатор")
         self._visualizer_fullscreen_window.setWindowFlag(Qt.FramelessWindowHint, True)
         self._visualizer_fullscreen_window.setStyleSheet("background-color: #080A10;")
