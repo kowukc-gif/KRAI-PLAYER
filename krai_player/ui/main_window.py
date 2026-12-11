@@ -606,14 +606,19 @@ class KraiMainWindow(QMainWindow):
 
         self.sort_combo = QComboBox()
         for label, val in [
-            ("Сначала новые", "added_at_desc"),
+            ("Дата добавления: новые сначала", "added_at_desc"),
+            ("Дата добавления: старые сначала", "added_at_asc"),
             ("По названию (А-Я)", "title_asc"),
             ("По исполнителю", "artist_asc"),
             ("По длительности", "duration_desc"),
             ("Недавно открытые", "recent_desc"),
         ]:
             self.sort_combo.addItem(label, val)
-        self.sort_combo.currentIndexChanged.connect(self.refresh_all_views)
+        saved_sort = self.db.get_setting("media_sort_order", "added_at_desc")
+        saved_sort_index = self.sort_combo.findData(saved_sort)
+        if saved_sort_index >= 0:
+            self.sort_combo.setCurrentIndex(saved_sort_index)
+        self.sort_combo.currentIndexChanged.connect(self._on_sort_changed)
         top_bar.addWidget(self.sort_combo)
         right_col.addLayout(top_bar)
 
@@ -1526,6 +1531,12 @@ class KraiMainWindow(QMainWindow):
         QShortcut(QKeySequence("F"), self, activated=self.toggle_fullscreen)
         QShortcut(QKeySequence(Qt.Key_Escape), self, activated=self.exit_fullscreen)
 
+    def _on_sort_changed(self, _index: int = -1):
+        """Persist the media-library sorting preference and refresh both lists."""
+        sort_by = self.sort_combo.currentData() or "added_at_desc"
+        self.db.set_setting("media_sort_order", str(sort_by))
+        self.refresh_all_views()
+
     def on_crossfade_enabled_changed(self, enabled: bool):
         self.db.set_setting("crossfade_enabled", "1" if enabled else "0")
         self.crossfade_duration_slider.setEnabled(bool(enabled))
@@ -1689,10 +1700,15 @@ class KraiMainWindow(QMainWindow):
 
         self.music_list.clear()
         source_tracks = (
-            self._music_playlist_items
+            list(self._music_playlist_items)
             if self._music_playlist_items is not None
             else self.db.get_all_media("audio", search, sort_by)
         )
+        if self._music_playlist_items is not None and sort_by in ("added_at_desc", "added_at_asc"):
+            source_tracks.sort(
+                key=lambda track: float(track.get("added_at", 0) or 0),
+                reverse=(sort_by == "added_at_desc"),
+            )
         if self._music_playlist_items is not None and search:
             needle = search.casefold()
             source_tracks = [
