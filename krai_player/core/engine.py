@@ -338,7 +338,8 @@ class KraiPlaybackEngine(QObject):
     def toggle_play_pause(self):
         if not self.player:
             return
-        state = self.player.get_state()
+        active_player = self._crossfade_player or self.player
+        state = active_player.get_state()
         if state == self.vlc.State.Playing:
             self.player.pause()
             if self._crossfade_player is not None:
@@ -348,12 +349,22 @@ class KraiPlaybackEngine(QObject):
             self.spectrum_updated.emit([0.015] * 32)
             self.state_changed.emit("paused")
         elif state in (self.vlc.State.Paused, self.vlc.State.Stopped, self.vlc.State.Ended):
-            if state == self.vlc.State.Ended and self.current_path:
+            if self._crossfade_player is not None:
+                try:
+                    if self.player.get_state() not in (
+                        self.vlc.State.Ended, self.vlc.State.Error, self.vlc.State.Stopped
+                    ):
+                        self.player.play()
+                    self._crossfade_player.play()
+                except Exception:
+                    pass
+                self._last_state = "playing"
+                self._set_audio_spectrum_active(True)
+                self.state_changed.emit("playing")
+            elif state == self.vlc.State.Ended and self.current_path:
                 self.load_and_play(self.current_path, self.current_media_info, 0)
             else:
                 self.player.play()
-                if self._crossfade_player is not None:
-                    self._crossfade_player.play()
                 self._last_state = "playing"
                 self._set_audio_spectrum_active(True)
                 self.state_changed.emit("playing")
@@ -374,11 +385,22 @@ class KraiPlaybackEngine(QObject):
             self.state_changed.emit("paused")
 
     def play(self):
-        if self.player and not self.player.is_playing():
+        if not self.player:
+            return
+        if self._crossfade_player is not None:
+            self._pending_start_paused = False
+            if self.player.get_state() not in (
+                self.vlc.State.Ended, self.vlc.State.Error, self.vlc.State.Stopped
+            ) and not self.player.is_playing():
+                self.player.play()
+            if not self._crossfade_player.is_playing():
+                self._crossfade_player.play()
+            self._last_state = "playing"
+            self._set_audio_spectrum_active(True)
+            self.state_changed.emit("playing")
+        elif not self.player.is_playing():
             self._pending_start_paused = False
             self.player.play()
-            if self._crossfade_player is not None:
-                self._crossfade_player.play()
             self._last_state = "playing"
             self._set_audio_spectrum_active(True)
             self.state_changed.emit("playing")
@@ -586,6 +608,8 @@ class KraiPlaybackEngine(QObject):
                 self.state_changed.emit("paused")
 
         elif state == self.vlc.State.Ended:
+            if self._crossfade_player is not None:
+                return
             if self._last_state != "ended":
                 self._last_state = "ended"
                 self._set_audio_spectrum_active(False)
