@@ -6,7 +6,7 @@ import sys
 from PySide6.QtCore import Qt, QSize, QTimer, QAbstractNativeEventFilter, QProcess, QPropertyAnimation, QEasingCurve
 from PySide6.QtGui import (
     QCursor, QIcon, QPixmap, QKeySequence, QShortcut, QDragEnterEvent, QDropEvent,
-    QPainter, QPainterPath, QColor, QPen, QLinearGradient
+    QPainter, QPainterPath, QColor, QPen, QLinearGradient, QBrush
 )
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
@@ -20,6 +20,45 @@ from ..core.metadata import extract_metadata, classify_file, LibraryScannerWorke
 from ..core.engine import KraiPlaybackEngine, EQ_PRESETS
 from .theme import BLACK_NEON_QSS, THEME_NAMES, get_theme_stylesheet, get_theme_palette, normalize_theme_name
 from .widgets import apply_neon_glow, format_ms, NeonVisualizerWidget, ImmersiveVisualizerWindow, MediaPosterCard, NeonToast
+
+
+def make_transport_icon(kind: str, size: int = 28) -> QIcon:
+    """Draw crisp, font-independent playback glyphs for metallic circular buttons."""
+    size = max(16, int(size))
+    pixmap = QPixmap(size, size)
+    pixmap.fill(Qt.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.Antialiasing, True)
+    painter.scale(size / 28.0, size / 28.0)
+    metal = QLinearGradient(0, 3, 0, 25)
+    metal.setColorAt(0.0, QColor("#FFFFFF"))
+    metal.setColorAt(0.48, QColor("#EEF3F8"))
+    metal.setColorAt(1.0, QColor("#C1CCD9"))
+    painter.setBrush(QBrush(metal))
+    painter.setPen(QPen(QColor(255, 255, 255, 150), 0.65))
+    if kind == "pause":
+        painter.drawRoundedRect(7.0, 4.5, 5.2, 19.0, 1.8, 1.8)
+        painter.drawRoundedRect(16.0, 4.5, 5.2, 19.0, 1.8, 1.8)
+    elif kind == "previous":
+        path = QPainterPath()
+        path.moveTo(17.5, 4.5); path.quadTo(19.2, 3.5, 19.2, 6.1)
+        path.lineTo(19.2, 21.9); path.quadTo(19.2, 24.5, 17.5, 23.5)
+        path.lineTo(5.5, 15.0); path.quadTo(3.9, 14.0, 5.5, 13.0); path.closeSubpath()
+        painter.drawPath(path); painter.drawRoundedRect(21.0, 5.0, 3.2, 18.0, 1.3, 1.3)
+    elif kind == "next":
+        path = QPainterPath()
+        path.moveTo(10.5, 4.5); path.quadTo(8.8, 3.5, 8.8, 6.1)
+        path.lineTo(8.8, 21.9); path.quadTo(8.8, 24.5, 10.5, 23.5)
+        path.lineTo(22.5, 15.0); path.quadTo(24.1, 14.0, 22.5, 13.0); path.closeSubpath()
+        painter.drawPath(path); painter.drawRoundedRect(3.8, 5.0, 3.2, 18.0, 1.3, 1.3)
+    else:
+        path = QPainterPath()
+        path.moveTo(8.3, 4.2); path.quadTo(5.8, 2.8, 5.8, 6.0)
+        path.lineTo(5.8, 22.0); path.quadTo(5.8, 25.2, 8.3, 23.8)
+        path.lineTo(22.4, 15.8); path.quadTo(25.3, 14.0, 22.4, 12.2); path.closeSubpath()
+        painter.drawPath(path)
+    painter.end()
+    return QIcon(pixmap)
 
 
 class WinampMiniPlayer(QWidget):
@@ -66,14 +105,17 @@ class WinampMiniPlayer(QWidget):
         top.addWidget(restore)
         layout.addLayout(top)
         controls = QHBoxLayout()
-        prev = QPushButton("⏮")
-        prev.clicked.connect(main_window.play_previous)
+        prev = QPushButton()
+        prev.setIcon(make_transport_icon("previous", 22)); prev.setIconSize(QSize(22, 22))
+        prev.setToolTip("Предыдущий"); prev.clicked.connect(main_window.play_previous)
         controls.addWidget(prev)
-        self.play_button = QPushButton("▶")
+        self.play_button = QPushButton()
+        self.play_button.setIcon(make_transport_icon("play", 22)); self.play_button.setIconSize(QSize(22, 22))
         self.play_button.clicked.connect(main_window.engine.toggle_play_pause)
         controls.addWidget(self.play_button)
-        nxt = QPushButton("⏭")
-        nxt.clicked.connect(main_window.play_next)
+        nxt = QPushButton()
+        nxt.setIcon(make_transport_icon("next", 22)); nxt.setIconSize(QSize(22, 22))
+        nxt.setToolTip("Следующий"); nxt.clicked.connect(main_window.play_next)
         controls.addWidget(nxt)
         self.time_label = QPushButton("00:00 / 00:00")
         self.time_label.setFlat(True)
@@ -95,7 +137,7 @@ class WinampMiniPlayer(QWidget):
         self.title_label.setText(f"{title} — {artist}" if artist else title)
 
     def update_state(self, state):
-        self.play_button.setText("⏸" if state == "playing" else "▶")
+        self.play_button.setIcon(make_transport_icon("pause" if state == "playing" else "play", 22))
 
     def update_position(self, current_ms, duration_ms):
         if not self._seeking and duration_ms > 0:
@@ -269,17 +311,26 @@ class FullscreenVideoControls(QFrame):
             }
             QLabel { color: #F4F7FB; background: transparent; border: none; }
             QPushButton {
-                color: #F8FAFD; min-width: 34px; min-height: 32px;
-                padding: 3px 9px;
+                color: #F8FAFD; min-width: 38px; min-height: 38px;
+                max-width: 38px; max-height: 38px; padding: 0;
                 background: qlineargradient(x1:0,y1:0,x2:0,y2:1,
-                    stop:0 rgba(206,216,229,190), stop:0.18 rgba(101,116,135,210),
-                    stop:1 rgba(31,42,56,235));
-                border: 1px solid rgba(255,255,255,125);
-                border-top: 1px solid rgba(255,255,255,205);
-                border-radius: 10px; font-weight: 750;
+                    stop:0 rgba(226,234,244,225), stop:0.16 rgba(119,134,153,235),
+                    stop:0.52 rgba(61,74,91,245), stop:1 rgba(24,33,45,250));
+                border: 1px solid rgba(255,255,255,145);
+                border-top: 1px solid rgba(255,255,255,225);
+                border-bottom: 1px solid rgba(0,0,0,155);
+                border-radius: 20px; font-weight: 750;
             }
-            QPushButton:hover { border-color: #FFFFFF; background: rgba(153,170,191,235); }
-            QPushButton:pressed { background: rgba(22,31,43,245); }
+            QPushButton:hover { border-color: #FFFFFF; background: rgba(174,190,210,245); }
+            QPushButton:pressed { background: rgba(22,31,43,245); border-top-color: rgba(0,0,0,180); }
+            QPushButton#FullscreenPlayButton {
+                min-width: 48px; min-height: 48px; max-width: 48px; max-height: 48px;
+                border-radius: 25px;
+                background: qlineargradient(x1:0,y1:0,x2:0,y2:1,
+                    stop:0 #FFFFFF, stop:0.16 #E2E9F1, stop:0.53 #9BA9BA, stop:1 #354253);
+                border: 1px solid rgba(255,255,255,240);
+                border-top: 2px solid #FFFFFF;
+            }
             QSlider::groove:horizontal { height: 5px; background: rgba(190,205,222,70); border-radius: 3px; }
             QSlider::sub-page:horizontal { background: #DCE7F4; border-radius: 3px; }
             QSlider::handle:horizontal { width: 13px; margin: -5px 0; border-radius: 7px; background: #FFFFFF; border: 1px solid #B7C4D5; }
@@ -296,19 +347,21 @@ class FullscreenVideoControls(QFrame):
         self.title_label.setStyleSheet("font-weight: 800;")
         layout.addWidget(self.title_label)
 
-        previous = QPushButton("⏮")
-        previous.setToolTip("Предыдущий файл")
-        previous.clicked.connect(owner.play_previous)
+        previous = QPushButton()
+        previous.setIcon(make_transport_icon("previous", 21)); previous.setIconSize(QSize(21, 21))
+        previous.setToolTip("Предыдущий файл"); previous.clicked.connect(owner.play_previous)
         layout.addWidget(previous)
 
-        self.play_button = QPushButton("▶")
+        self.play_button = QPushButton()
+        self.play_button.setObjectName("FullscreenPlayButton")
+        self.play_button.setIcon(make_transport_icon("play", 25)); self.play_button.setIconSize(QSize(25, 25))
         self.play_button.setToolTip("Пауза / Продолжить")
         self.play_button.clicked.connect(owner.engine.toggle_play_pause)
         layout.addWidget(self.play_button)
 
-        next_button = QPushButton("⏭")
-        next_button.setToolTip("Следующий файл")
-        next_button.clicked.connect(owner.play_next)
+        next_button = QPushButton()
+        next_button.setIcon(make_transport_icon("next", 21)); next_button.setIconSize(QSize(21, 21))
+        next_button.setToolTip("Следующий файл"); next_button.clicked.connect(owner.play_next)
         layout.addWidget(next_button)
 
         self.current_label = QLabel("00:00")
@@ -418,7 +471,8 @@ class FullscreenVideoControls(QFrame):
         self.total_label.setText(format_ms(duration_ms))
 
     def update_state(self, state):
-        self.play_button.setText("⏸" if state == "playing" else "▶")
+        icon_size = 25 if self.play_button.objectName() == "FullscreenPlayButton" else 21
+        self.play_button.setIcon(make_transport_icon("pause" if state == "playing" else "play", icon_size))
 
     def update_track(self, info):
         title = info.get("title", "KRAI PLAYER")
@@ -687,29 +741,6 @@ class KraiMainWindow(QMainWindow):
         root.addLayout(body, 1)
         self._build_transport_bar(root)
         self.switch_page("video")
-
-    def _build_home_page(self) -> QWidget:
-        page = QWidget()
-        lay = QVBoxLayout(page)
-        hero = QFrame()
-        hero.setProperty("class", "GlassPanel")
-        hl = QHBoxLayout(hero)
-        hl.addWidget(QLabel("KRAI PLAYER — Продолжите просмотр или выберите медиафайл"), 1)
-        b = QPushButton("▶ Продолжить последний")
-        b.setProperty("class", "NeonPrimary")
-        b.clicked.connect(self.play_most_recent)
-        hl.addWidget(b)
-        lay.addWidget(hero)
-
-        self.home_scroll = QScrollArea()
-        self.home_scroll.setWidgetResizable(True)
-        self.home_scroll.setStyleSheet("border: none; background: transparent;")
-        host = QWidget()
-        self.home_grid = QGridLayout(host)
-        self.home_grid.setSpacing(16)
-        self.home_scroll.setWidget(host)
-        lay.addWidget(self.home_scroll, 1)
-        return page
 
     def _build_video_page(self) -> QWidget:
         page = QWidget()
@@ -1146,18 +1177,24 @@ class KraiMainWindow(QMainWindow):
         self.shuffle_btn.clicked.connect(self.toggle_shuffle)
         btns.addWidget(self.shuffle_btn)
 
-        prev_btn = QPushButton("◀|")
+        prev_btn = QPushButton()
         prev_btn.setProperty("class", "TransportBtn")
+        prev_btn.setIcon(make_transport_icon("previous", 23)); prev_btn.setIconSize(QSize(23, 23))
+        prev_btn.setToolTip("Предыдущий трек / фильм")
         prev_btn.clicked.connect(self.play_previous)
         btns.addWidget(prev_btn)
 
-        self.play_pause_btn = QPushButton("▶")
+        self.play_pause_btn = QPushButton()
         self.play_pause_btn.setProperty("class", "PlayHeroBtn")
+        self.play_pause_btn.setIcon(make_transport_icon("play", 28)); self.play_pause_btn.setIconSize(QSize(28, 28))
+        self.play_pause_btn.setToolTip("Пауза / Продолжить")
         self.play_pause_btn.clicked.connect(self.engine.toggle_play_pause)
         btns.addWidget(self.play_pause_btn)
 
-        next_btn = QPushButton("|▶")
+        next_btn = QPushButton()
         next_btn.setProperty("class", "TransportBtn")
+        next_btn.setIcon(make_transport_icon("next", 23)); next_btn.setIconSize(QSize(23, 23))
+        next_btn.setToolTip("Следующий трек / фильм")
         next_btn.clicked.connect(self.play_next)
         btns.addWidget(next_btn)
 
@@ -1617,7 +1654,7 @@ class KraiMainWindow(QMainWindow):
         self.play_media_item(self.play_queue[self.queue_index], queue=self.play_queue)
 
     def on_engine_state_changed(self, state: str):
-        self.play_pause_btn.setText("⏸" if state == "playing" else "▶")
+        self.play_pause_btn.setIcon(make_transport_icon("pause" if state == "playing" else "play", 28))
         if state == "ended":
             if self.repeat_mode == "one" and self.engine.current_path:
                 self.engine.load_and_play(self.engine.current_path, self.engine.current_media_info, 0)
