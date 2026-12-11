@@ -493,6 +493,9 @@ class KraiMainWindow(QMainWindow):
         self.repeat_mode = self.db.get_setting("repeat_mode", "off")
         self._is_seeking = False
         self._is_fullscreen = False
+        self._fullscreen_cursor_timer = QTimer(self)
+        self._fullscreen_cursor_timer.setInterval(60)
+        self._fullscreen_cursor_timer.timeout.connect(self._poll_fullscreen_cursor)
         self._last_saved_pos = 0
         self._mini_player: WinampMiniPlayer | None = None
         self._show_remaining_time = False
@@ -548,6 +551,9 @@ class KraiMainWindow(QMainWindow):
     def resizeEvent(self, event):
         """Adapt the interface scale when the user resizes the main window."""
         super().resizeEvent(event)
+        if self._is_fullscreen and hasattr(self, "_fullscreen_controls"):
+            QTimer.singleShot(0, self._fullscreen_controls.place_at_bottom)
+            return
         if (
             not hasattr(self, "_interface_widget_metrics")
             or self._is_fullscreen
@@ -1578,38 +1584,126 @@ class KraiMainWindow(QMainWindow):
             self.refresh_all_views()
         NeonToast(self, "Добавлено в избранное" if is_favorite else "Убрано из избранного")
 
-    def play_media_item(self, item: dict, queue: list[dict] | None = None, ask_resume: bool = True):
-        requested_path = os.path.normpath(item["file_path"])
+    def _launch_media_in_new_instance(self, file_path: str) -> bool:
+        """Launch a separate KRAI PLAYER process only when the user explicitly chooses it."""
+        if getattr(sys, "frozen", False):
+            program = sys.executable
+            arguments = ["--new-instance", file_path]
+        else:
+            program = sys.executable
+            script = os.path.abspath(sys.argv[0])
+            arguments = [script, "--new-instance", file_path]
+        result = QProcess.startDetached(program, arguments)
+        started = bool(result[0]) if isinstance(result, tuple) else bool(result)
+        if not started:
+            NeonToast(self, "Не удалось открыть отдельное окно KRAI PLAYER.", is_error=True)
+        return started
+
+    def _confirm_media_switch(self, item: dict, force_prompt: bool = False) -> str:
+        """Return replace/new/cancel before changing the current playback session."""
+        current_path = self.engine.current_path
+        target_path = item.get("file_path", "")
+        if not current_path or not target_path:
+            return "replace"
+        if os.path.normcase(os.path.abspath(current_path)) == os.path.normcase(os.path.abspath(target_path)):
+            return "replace"
+
+        current_info = getattr(self.engine, "current_media_info", {}) or {}
+        current_type = current_info.get("media_type") or classify_file(current_path)
+        target_type = item.get("media_type") or classify_file(target_path)
+        is_cross_type = bool(current_type and target_type and current_type != target_type)
+        if not force_prompt and not is_cross_type:
+            return "replace"
+
+        current_title = current_info.get("title") or os.path.basename(current_path)
+        target_title = item.get("title") or os.path.basename(target_path)
+        if current_type == "audio" and target_type == "video":
+            replace_text = "Остановить музыку и открыть фильм"
+            description = f"Сейчас играет музыка «{current_title}».\nОстановить её и открыть фильм «{target_title}»?"
+        elif current_type == "video" and target_type == "audio":
+            replace_text = "Закрыть фильм и включить музыку"
+            description = f"Сейчас открыт фильм «{current_title}».\nЗакрыть его и включить «{target_title}»?"
+        else:
+            replace_text = "Заменить текущий файл"
+            description = f"Сейчас воспроизводится «{current_title}».\nОткрыть «{target_title}» вместо него?"
+
+        box = QMessageBox(self)
+        box.setWindowTitle("Переключение воспроизведения")
+        box.setText(description)
+        replace_button = box.addButton(replace_text, QMessageBox.AcceptRole)
+        new_button = box.addButton("Открыть в новом окне", QMessageBox.ActionRole)
+        box.addButton("Отмена", QMessageBox.RejectRole)
+        box.setDefaultButton(replace_button)
+        box.exec()
+
+        clicked = box.clickedButton()
+        if clicked == replace_button:
+            return "replace"
+        if clicked == new_button:
+            self._launch_media_in_new_instance(target_path)
+            return "new"
+        return "cancel"
+
+    def play_media_item(
+        self,
+        item: dict,
+        queue: list[dict] | None = None,
+        ask_resume: bool = True,
+        force_switch_prompt: bool = False,
+    ):
+        db_item = self.db.get_media_by_path(item["file_path"]) or item
+        switch_choice = self._confirm_media_switch(db_item, force_prompt=force_switch_prompt)
+        if switch_choice != "replace":
+            return
+
+        # Do not alter the current queue or save/stop anything until the user accepts.
         if self.engine.current_path:
             self._save_playback_progress()
+
         if queue is not None:
             self.play_queue = queue
-        elif not any(x["file_path"] == item["file_path"] for x in self.play_queue):
-            self.play_queue = self.db.get_all_media(item.get("media_type"))
-        for i, q in enumerate(self.play_queue):
-            if q["file_path"] == item["file_path"]:
-                self.queue_index = i
-                break
-        db_item = self.db.get_media_by_path(item["file_path"]) or item
+        elif not any(x["file_path"] == db_item["file_path"] for x in self.play_queue):
+            self.play_queue = self.db.get_all_media(db_item.get("media_type"))
+        self.queue_index = next(
+            (i for i, queued in enumerate(self.play_queue)
+             if queued.get("file_path") == db_item["file_path"]),
+            -1
+        )
+
         resume_enabled = self.db.get_setting("resume_playback", "1") == "1"
         resume_ms = max(0, int(db_item.get("last_position_ms", 0))) if resume_enabled else 0
         if resume_ms >= 5000 and ask_resume:
             resume_box = QMessageBox(self)
             resume_box.setWindowTitle("Продолжить воспроизведение")
-            resume_box.setText(f"Продолжить «{db_item.get('title', os.path.basename(db_item['file_path']))}» с места остановки ({format_ms(resume_ms)})?")
+            resume_box.setText(
+                f"Продолжить «{db_item.get('title', os.path.basename(db_item['file_path']))}» "
+                f"с места остановки ({format_ms(resume_ms)})?"
+            )
             continue_button = resume_box.addButton("Продолжить", QMessageBox.AcceptRole)
             resume_box.addButton("С начала", QMessageBox.DestructiveRole)
             resume_box.setDefaultButton(continue_button)
             resume_box.exec()
             if resume_box.clickedButton() != continue_button:
                 resume_ms = 0
-                self.db.update_playback_progress(db_item["file_path"], 0, int(db_item.get("duration_ms", 0)))
+                self.db.update_playback_progress(
+                    db_item["file_path"], 0, int(db_item.get("duration_ms", 0))
+                )
+
+        target_is_video = db_item.get("media_type") == "video"
+        if self._is_fullscreen and not target_is_video:
+            self.exit_fullscreen()
+
+        # Explicitly stop the old audio/video before loading the new source.
+        if self.engine.current_path:
+            self.engine.stop()
+
         self._last_saved_pos = 0
-        if db_item.get("media_type") == "video":
+        if target_is_video:
             self.switch_page("video")
             self.engine.set_video_output(int(self.video_surface.winId()))
         else:
             self.switch_page("music")
+
         self.engine.load_and_play(db_item["file_path"], db_item, resume_ms=resume_ms)
         self.db.mark_played(db_item["file_path"])
 
@@ -1977,12 +2071,25 @@ class KraiMainWindow(QMainWindow):
         self.video_splitter.setCollapsible(1, True)
         self.video_surface.setStyleSheet("background-color: #000000; border: none; border-radius: 0;")
 
+        self._fullscreen_controls.hide()
+        self._fullscreen_cursor_timer.start()
         self.showFullScreen()
         self.raise_()
         self.activateWindow()
         QTimer.singleShot(0, self._apply_video_fullscreen_layout)
         QTimer.singleShot(120, self._apply_video_fullscreen_layout)
         self.video_surface.setFocus(Qt.OtherFocusReason)
+
+    def _poll_fullscreen_cursor(self):
+        """Reveal the floating control strip when the cursor approaches the lower video edge."""
+        if not self._is_fullscreen or not self.video_surface.isVisible():
+            return
+        local = self.video_surface.mapFromGlobal(QCursor.pos())
+        if not self.video_surface.rect().contains(local):
+            return
+        reveal_band = max(125, self._fullscreen_controls.height + 35)
+        if local.y() >= self.video_surface.height() - reveal_band:
+            self._fullscreen_controls.show_animated()
 
     def _apply_video_fullscreen_layout(self):
         if not self._is_fullscreen:
@@ -1993,6 +2100,7 @@ class KraiMainWindow(QMainWindow):
         self.video_splitter.setSizes([max(1, self.video_splitter.height()), 0])
         self.video_surface.updateGeometry()
         self.video_surface.ensurePolished()
+        self._fullscreen_controls.place_at_bottom()
 
     def _on_video_surface_resized(self):
         """Refresh LibVLC's drawable after the existing native surface resizes."""
@@ -2008,6 +2116,10 @@ class KraiMainWindow(QMainWindow):
         if not self._is_fullscreen:
             return
         self._is_fullscreen = False
+        self._fullscreen_cursor_timer.stop()
+        self._fullscreen_controls._hide_timer.stop()
+        self._fullscreen_controls._fade.stop()
+        self._fullscreen_controls.hide()
 
         if getattr(self, "_fullscreen_was_visible", True):
             if getattr(self, "_fullscreen_was_maximized", False):
@@ -2112,47 +2224,19 @@ class KraiMainWindow(QMainWindow):
             self.open_external_paths(files)
 
     def handle_external_open_request(self, paths: list[str]):
-        """Handle files sent by another launch without creating an accidental second player."""
+        """Route files opened from Explorer to the existing player instead of spawning a duplicate."""
         valid_paths = [os.path.abspath(p) for p in paths if os.path.isfile(p) and classify_file(p)]
         if not valid_paths:
             return
 
-        self.showNormal()
+        # Keep a true fullscreen video fullscreen; otherwise bring the existing player forward.
+        if not self._is_fullscreen:
+            self.showNormal()
         self.raise_()
         self.activateWindow()
+        self.open_external_paths(valid_paths, force_switch_prompt=True)
 
-        if not self.engine.current_path:
-            self.open_external_paths(valid_paths)
-            return
-
-        current_name = os.path.basename(self.engine.current_path)
-        requested_name = os.path.basename(valid_paths[0])
-        box = QMessageBox(self)
-        box.setWindowTitle("Открыть фильм")
-        box.setText(
-            f"Сейчас воспроизводится «{current_name}».\n"
-            f"Как открыть «{requested_name}»?"
-        )
-        replace_button = box.addButton("Заменить видео", QMessageBox.AcceptRole)
-        new_button = box.addButton("Открыть в новом приложении", QMessageBox.ActionRole)
-        box.addButton("Отмена", QMessageBox.RejectRole)
-        box.setDefaultButton(replace_button)
-        box.exec()
-
-        clicked = box.clickedButton()
-        if clicked == replace_button:
-            self.open_external_paths(valid_paths)
-        elif clicked == new_button:
-            if getattr(sys, "frozen", False):
-                program = sys.executable
-                arguments = ["--new-instance", *valid_paths]
-            else:
-                program = sys.executable
-                script = os.path.abspath(sys.argv[0])
-                arguments = [script, "--new-instance", *valid_paths]
-            QProcess.startDetached(program, arguments)
-
-    def open_external_paths(self, paths: list[str]):
+    def open_external_paths(self, paths: list[str], force_switch_prompt: bool = False):
         added = []
         for p in paths:
             if os.path.isfile(p) and classify_file(p):
@@ -2164,7 +2248,9 @@ class KraiMainWindow(QMainWindow):
                 self.start_folder_scan([p])
         self.refresh_all_views()
         if added:
-            self.play_media_item(added[0], queue=added)
+            self.play_media_item(
+                added[0], queue=added, force_switch_prompt=force_switch_prompt
+            )
 
     def dialog_add_folder(self):
         folder = QFileDialog.getExistingDirectory(self, "Выберите папку медиатеки")
