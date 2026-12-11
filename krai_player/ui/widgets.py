@@ -1,7 +1,7 @@
 import math
 import os
 from PySide6.QtCore import Qt, Signal, QTimer, QRectF, QPointF
-from PySide6.QtGui import QPainter, QColor, QLinearGradient, QPixmap, QFont, QBrush, QPen, QPainterPath, QRadialGradient
+from PySide6.QtGui import QPainter, QColor, QLinearGradient, QPixmap, QFont, QBrush, QPen, QPainterPath, QRadialGradient, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QWidget, QFrame, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QComboBox,
     QGraphicsDropShadowEffect, QSplashScreen
@@ -181,6 +181,10 @@ class ImmersiveVisualizerWindow(QWidget):
         hint.setAlignment(Qt.AlignCenter)
         hint.setStyleSheet("color:rgba(210,222,238,0.48);font-size:10px;letter-spacing:2px;")
         root.addWidget(hint); self.setFocusPolicy(Qt.StrongFocus)
+        # WindowShortcut works even when the mode selector or another child has focus.
+        self._escape_shortcut = QShortcut(QKeySequence(Qt.Key_Escape), self)
+        self._escape_shortcut.setContext(Qt.WindowShortcut)
+        self._escape_shortcut.activated.connect(self.close)
 
     def set_mode(self,mode):
         self.visualizer.set_mode(mode)
