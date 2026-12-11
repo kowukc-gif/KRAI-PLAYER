@@ -3,7 +3,7 @@ import json
 import random
 import ctypes
 import sys
-from PySide6.QtCore import Qt, QSize, QTimer, QAbstractNativeEventFilter
+from PySide6.QtCore import Qt, QSize, QTimer, QAbstractNativeEventFilter, QProcess
 from PySide6.QtGui import (
     QCursor, QIcon, QPixmap, QKeySequence, QShortcut, QDragEnterEvent, QDropEvent,
     QPainter, QPainterPath, QColor, QPen, QLinearGradient
@@ -1890,6 +1890,47 @@ class KraiMainWindow(QMainWindow):
         files, _ = QFileDialog.getOpenFileNames(self, "Открыть медиафайлы", "", "Медиафайлы (*.*)")
         if files:
             self.open_external_paths(files)
+
+    def handle_external_open_request(self, paths: list[str]):
+        """Handle files sent by another launch without creating an accidental second player."""
+        valid_paths = [os.path.abspath(p) for p in paths if os.path.isfile(p) and classify_file(p)]
+        if not valid_paths:
+            return
+
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+        if not self.engine.current_path:
+            self.open_external_paths(valid_paths)
+            return
+
+        current_name = os.path.basename(self.engine.current_path)
+        requested_name = os.path.basename(valid_paths[0])
+        box = QMessageBox(self)
+        box.setWindowTitle("Открыть фильм")
+        box.setText(
+            f"Сейчас воспроизводится «{current_name}».\n"
+            f"Как открыть «{requested_name}»?"
+        )
+        replace_button = box.addButton("Заменить видео", QMessageBox.AcceptRole)
+        new_button = box.addButton("Открыть в новом приложении", QMessageBox.ActionRole)
+        box.addButton("Отмена", QMessageBox.RejectRole)
+        box.setDefaultButton(replace_button)
+        box.exec()
+
+        clicked = box.clickedButton()
+        if clicked == replace_button:
+            self.open_external_paths(valid_paths)
+        elif clicked == new_button:
+            if getattr(sys, "frozen", False):
+                program = sys.executable
+                arguments = ["--new-instance", *valid_paths]
+            else:
+                program = sys.executable
+                script = os.path.abspath(sys.argv[0])
+                arguments = [script, "--new-instance", *valid_paths]
+            QProcess.startDetached(program, arguments)
 
     def open_external_paths(self, paths: list[str]):
         added = []
