@@ -1543,7 +1543,7 @@ class KraiMainWindow(QMainWindow):
         # Rebuild from the original palette template to avoid cumulative scaling.
         base_qss = build_theme_qss(str(palette_key), str(gradient_key))
         scaled_qss = re.sub(
-            r"(?<![\\w.])(\\d+(?:\\.\\d+)?)px",
+            r"(?<![\w.])(\d+(?:\.\d+)?)px",
             lambda match: f"{float(match.group(1)) * scale:.2f}px",
             base_qss,
         )
