@@ -1588,8 +1588,8 @@ class KraiMainWindow(QMainWindow):
                 cover_icon = QIcon()
 
             it = QListWidgetItem(
-                f"{title}\n{artist}   •   {album}   •   {duration}",
                 cover_icon,
+                f"{title}\n{artist}   •   {album}   •   {duration}",
             )
             it.setData(Qt.UserRole, track)
             it.setSizeHint(QSize(0, 84))
