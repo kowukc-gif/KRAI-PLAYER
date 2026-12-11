@@ -5,10 +5,12 @@ from PySide6.QtCore import QThread, Signal
 from .database import get_app_data_dir
 
 VIDEO_EXTENSIONS = {
-    ".mp4", ".mkv", ".avi", ".mov", ".webm", ".wmv", ".flv", ".m4v", ".ts", ".mpg", ".mpeg", ".3gp"
+    ".mp4", ".mkv", ".avi", ".mov", ".webm", ".wmv", ".flv", ".m4v", ".ts", ".mpg", ".mpeg", ".3gp",
+    ".vob", ".ogv", ".divx", ".asf", ".mxf", ".dv", ".rm", ".rmvb", ".mts", ".m2ts", ".m2v", ".mpe"
 }
 AUDIO_EXTENSIONS = {
-    ".mp3", ".flac", ".wav", ".aac", ".ogg", ".m4a", ".wma", ".opus", ".alac", ".aiff"
+    ".mp3", ".flac", ".wav", ".aac", ".ogg", ".m4a", ".wma", ".opus", ".alac", ".aiff",
+    ".ac3", ".dts", ".ape", ".tta", ".tak", ".mpc", ".amr", ".mid", ".midi", ".au", ".snd", ".caf", ".dsf", ".dff"
 }
 SUBTITLE_EXTENSIONS = {".srt", ".ass", ".ssa", ".sub", ".vtt"}
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
