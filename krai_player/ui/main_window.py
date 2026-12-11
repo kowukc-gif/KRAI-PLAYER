@@ -1125,11 +1125,9 @@ class KraiMainWindow(QMainWindow):
                 margins.bottom(), layout.spacing()
             ))
             for index in range(layout.count()):
-                item = layout.itemAt(index)
-                if item.layout() is not None:
-                    visit_layout(item.layout())
-                elif item.widget() is not None:
-                    visit_widget(item.widget())
+                nested = layout.itemAt(index).layout()
+                if nested is not None:
+                    visit_layout(nested)
 
         def visit_widget(widget):
             font = widget.font()
@@ -1141,8 +1139,7 @@ class KraiMainWindow(QMainWindow):
             if child_layout is not None:
                 visit_layout(child_layout)
             for child in widget.findChildren(QWidget, options=Qt.FindDirectChildrenOnly):
-                if child is not None:
-                    visit_widget(child)
+                visit_widget(child)
 
         visit_widget(root)
 
