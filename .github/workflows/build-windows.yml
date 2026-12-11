@@ -22,6 +22,14 @@ jobs:
         with:
           python-version: "3.11"
 
+      - name: Compile every Python module
+        shell: pwsh
+        run: python -m compileall -q .
+
+      - name: Verify critical application imports
+        shell: pwsh
+        run: python -c "from krai_player.ui.main_window import KraiMainWindow; from krai_player.core.engine import KraiPlaybackEngine; print('KRAI PLAYER imports OK')"
+
       - name: Run database regression tests
         shell: pwsh
         run: python -m unittest discover -s tests -v
