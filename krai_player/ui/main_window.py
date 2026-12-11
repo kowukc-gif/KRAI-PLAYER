@@ -1403,7 +1403,7 @@ class KraiMainWindow(QMainWindow):
             return
         if int(item.get("last_position_ms", 0)) < 5000:
             return
-        self.play_media_item(item, ask_resume=False)
+        self.play_media_item(item, ask_resume=True)
 
     def play_most_recent(self):
         rec = self.db.get_recent_media(1)
