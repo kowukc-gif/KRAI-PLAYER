@@ -3,6 +3,7 @@ import sys
 import json
 from pathlib import Path
 from PySide6.QtCore import QObject, Signal, QTimer
+from .audio_visualizer import AudioLoopbackWorker
 
 
 def setup_vlc_environment() -> str | None:
@@ -78,7 +79,7 @@ class KraiPlaybackEngine(QObject):
         self._last_state: str = "stopped"
         self._eq_preamp: float = 0.0
         self._eq_bands: list[float] = [0.0] * 10
-        self._phase: float = 0.0
+        self._audio_capture: AudioLoopbackWorker | None = None
         self._subtitle_delay_us: int = 0
         self._audio_delay_us: int = 0
         self._ab_loop_start_ms: int | None = None
@@ -467,26 +468,27 @@ class KraiPlaybackEngine(QObject):
                 self.error_occurred.emit(f"Ошибка декодирования файла: {os.path.basename(self.current_path)}")
 
     def _emit_visualizer_frame(self, active: bool):
-        import math
-        if not active or self.is_muted() or self.get_volume() == 0:
-            self.spectrum_updated.emit([0.04] * 32)
+        """Use actual Windows output samples; never synthesize spectrum values."""
+        if active and not self.is_muted() and self.get_volume() > 0:
+            if self._audio_capture is None or not self._audio_capture.isRunning():
+                self._audio_capture = AudioLoopbackWorker(self)
+                self._audio_capture.spectrum_ready.connect(self.spectrum_updated)
+                self._audio_capture.capture_error.connect(self.error_occurred)
+                self._audio_capture.start()
             return
 
-        self._phase += 0.24
-        vol_factor = min(1.0, self.get_volume() / 100.0)
-        bars = []
-        for i in range(32):
-            band_idx = min(9, int(i / 3.2))
-            eq_boost = 1.0 + (self._eq_bands[band_idx] / 24.0)
-            wave1 = abs(math.sin(self._phase * (1.1 + i * 0.09) + i * 0.45))
-            wave2 = abs(math.cos(self._phase * 0.65 - i * 0.28))
-            bass_weight = 1.25 if i < 7 else (0.95 if i < 20 else 0.8)
-            val = (0.18 + 0.72 * (wave1 * 0.62 + wave2 * 0.38)) * bass_weight * eq_boost * vol_factor
-            bars.append(max(0.05, min(1.0, val)))
-        self.spectrum_updated.emit(bars)
+        if self._audio_capture is not None:
+            self._audio_capture.requestInterruption()
+            self._audio_capture.wait(350)
+            self._audio_capture = None
+        self.spectrum_updated.emit([0.015] * 32)
 
     def release(self):
         self.poll_timer.stop()
+        if self._audio_capture is not None:
+            self._audio_capture.requestInterruption()
+            self._audio_capture.wait(1000)
+            self._audio_capture = None
         if self.player:
             self.player.stop()
             self.player.release()
