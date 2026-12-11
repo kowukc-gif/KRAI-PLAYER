@@ -1773,6 +1773,9 @@ class KraiMainWindow(QMainWindow):
 
     def closeEvent(self, event):
         self._closing = True
+        if getattr(self, "_fullscreen_video_window", None) is not None:
+            self._fullscreen_video_window.hide()
+            self._fullscreen_video_window.close()
         self._progress_save_timer.stop()
         self._save_playback_progress()
         if self._mini_player:
