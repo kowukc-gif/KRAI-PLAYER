@@ -282,9 +282,10 @@ class NeonToast(QFrame):
         border_col = "#E16B78" if is_error else "#C7D0DC"
         self.setStyleSheet(f"""
             QFrame {{
-                background-color: rgba(35, 30, 45, 248);
+                background-color: rgba(31, 39, 50, 242);
                 border: 1px solid {border_col};
-                border-radius: 12px;
+                border-top: 1px solid rgba(255,255,255,0.42);
+                border-radius: 14px;
                 padding: 10px 16px;
             }}
             QLabel {{ color: #FFFFFF; font-weight: 600; font-size: 13px; border: none; }}
