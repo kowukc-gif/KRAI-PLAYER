@@ -38,12 +38,14 @@ QFrame.GlassPanel {
 }
 QPushButton.NeonPrimary {
     background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #9333EA, stop:1 #C084FC);
-    color: #07050E;
-    border: none;
+    color: #FFFFFF;
+    border: 1px solid rgba(255, 255, 255, 0.16);
     border-radius: 10px;
     padding: 9px 18px;
     font-weight: 700;
 }
+QPushButton.NeonPrimary:hover { border: 1px solid #E9D5FF; }
+QPushButton.NeonPrimary:pressed { background: #7E22CE; }
 QPushButton.NeonSecondary {
     background-color: rgba(34, 24, 62, 210);
     color: #E9D5FF;
@@ -52,6 +54,7 @@ QPushButton.NeonSecondary {
     padding: 8px 14px;
     font-weight: 600;
 }
+QPushButton.NeonSecondary:hover { background-color: rgba(88, 52, 145, 230); border-color: #D8B4FE; }
 QPushButton.TransportBtn {
     background-color: rgba(28, 20, 50, 220);
     color: #F3E8FF;
@@ -64,8 +67,8 @@ QPushButton.TransportBtn {
 }
 QPushButton.PlayHeroBtn {
     background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #9D4EDD, stop:1 #E0AAFF);
-    color: #090612;
-    border: none;
+    color: #FFFFFF;
+    border: 1px solid rgba(255, 255, 255, 0.18);
     border-radius: 24px;
     min-width: 48px;
     min-height: 48px;
