@@ -126,6 +126,13 @@ def main():
                 connection.disconnected.connect(connection.deleteLater)
 
         server.newConnection.connect(accept_connections)
+        # A second launch may connect while the splash/main window is being created.
+        # Drain connections that were queued before the signal handler was attached.
+        if server.hasPendingConnections():
+            accept_connections()
+
+    if instance_lock is not None:
+        app.aboutToQuit.connect(instance_lock.unlock)
 
     def finish_startup():
         window.show()
