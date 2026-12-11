@@ -358,7 +358,8 @@ class KraiMainWindow(QMainWindow):
         self._right_col_margins = right_col.contentsMargins()
         self._right_col_spacing = right_col.spacing()
 
-        top_bar = QHBoxLayout()
+        self.top_bar_widget = QWidget()
+        top_bar = QHBoxLayout(self.top_bar_widget)
         self.page_header_lbl = QLabel("Главная")
         self.page_header_lbl.setStyleSheet("font-size: 24px; font-weight: 800; color: #FFFFFF;")
         top_bar.addWidget(self.page_header_lbl)
@@ -388,7 +389,7 @@ class KraiMainWindow(QMainWindow):
         self.chk_favorites_only.setToolTip("Показывать только избранные аудио и видео")
         self.chk_favorites_only.toggled.connect(self.refresh_all_views)
         top_bar.addWidget(self.chk_favorites_only)
-        right_col.addLayout(top_bar)
+        right_col.addWidget(self.top_bar_widget)
 
         self.pages = QStackedWidget()
         self.pages.addWidget(self._build_home_page())
@@ -1595,7 +1596,11 @@ class KraiMainWindow(QMainWindow):
             self.toggle_fullscreen()
 
     def toggle_fullscreen(self):
-        """Move LibVLC output to a dedicated borderless fullscreen native window."""
+        """Expand the existing LibVLC surface without changing its native HWND.
+
+        Reusing the same native video window avoids the fragile detach/reattach
+        sequence that can leave LibVLC rendering into a hidden or stale HWND.
+        """
         if self._is_fullscreen:
             self.exit_fullscreen()
             return
@@ -1605,30 +1610,47 @@ class KraiMainWindow(QMainWindow):
         self.switch_page("video")
         self._fullscreen_was_maximized = self.isMaximized()
         self._fullscreen_was_visible = self.isVisible()
+        self._fullscreen_saved_splitter_sizes = self.video_splitter.sizes()
+        self._fullscreen_saved_surface_style = self.video_surface.styleSheet()
+        self._fullscreen_saved_right_margins = self._right_col_layout.contentsMargins()
+        self._fullscreen_saved_right_spacing = self._right_col_layout.spacing()
+        self._fullscreen_saved_video_margins = self._video_page_layout.contentsMargins()
+        self._fullscreen_saved_video_spacing = self._video_page_layout.spacing()
         self._is_fullscreen = True
 
-        # Hide the embedded video surface and all application chrome. The
-        # fullscreen window owns a different native HWND and becomes the only
-        # visible video surface while the movie keeps playing.
-        self.video_surface.hide()
-        self.hide()
-        self._fullscreen_video_window.showFullScreen()
-        self._fullscreen_video_window.raise_()
-        self._fullscreen_video_window.activateWindow()
-        QTimer.singleShot(0, self._attach_fullscreen_video_output)
-        QTimer.singleShot(120, self._attach_fullscreen_video_output)
+        # Keep the original VideoSurface and its HWND alive. Only remove the
+        # surrounding application chrome and let the existing surface fill the
+        # monitor, so LibVLC never has to switch drawable windows.
+        self.sidebar.hide()
+        self.top_bar_widget.hide()
+        self.transport_bar.hide()
+        self._video_controls_container.hide()
+        self._right_col_layout.setContentsMargins(0, 0, 0, 0)
+        self._right_col_layout.setSpacing(0)
+        self._video_page_layout.setContentsMargins(0, 0, 0, 0)
+        self._video_page_layout.setSpacing(0)
+        self.video_splitter.setCollapsible(1, True)
+        self.video_surface.setStyleSheet("background-color: #000000; border: none; border-radius: 0;")
 
-    def _attach_fullscreen_video_output(self):
-        if not self._is_fullscreen or not self._fullscreen_video_window.isVisible():
+        self.showFullScreen()
+        self.raise_()
+        self.activateWindow()
+        QTimer.singleShot(0, self._apply_video_fullscreen_layout)
+        QTimer.singleShot(120, self._apply_video_fullscreen_layout)
+        self.video_surface.setFocus(Qt.OtherFocusReason)
+
+    def _apply_video_fullscreen_layout(self):
+        if not self._is_fullscreen:
             return
-        self._fullscreen_video_window.ensurePolished()
-        win_id = int(self._fullscreen_video_window.winId())
-        if win_id:
-            self.engine.set_video_output(win_id)
-        self._fullscreen_video_window.setFocus(Qt.OtherFocusReason)
+        self._right_col_layout.activate()
+        self.pages.updateGeometry()
+        self._video_page_layout.activate()
+        self.video_splitter.setSizes([max(1, self.video_splitter.height()), 0])
+        self.video_surface.updateGeometry()
+        self.video_surface.ensurePolished()
 
     def _on_video_surface_resized(self):
-        """Refresh LibVLC's drawable after the native video widget changes size."""
+        """Refresh LibVLC's drawable after the existing native surface resizes."""
         if not hasattr(self, "video_surface") or not self.video_surface.isVisible():
             return
         if not self.engine or not self.engine.player or not self.engine.current_path:
@@ -1637,28 +1659,11 @@ class KraiMainWindow(QMainWindow):
         if win_id and self.video_surface.width() > 0 and self.video_surface.height() > 0:
             self.engine.set_video_output(win_id)
 
-    def _sync_fullscreen_video_geometry(self):
-        """Force Qt layouts to size the native LibVLC surface to the monitor."""
-        if not self._is_fullscreen:
-            return
-        self._right_col_layout.activate()
-        self.pages.updateGeometry()
-        self.pages.layout().activate()
-        self._video_page_layout.activate()
-        self.video_surface.updateGeometry()
-        self.video_surface.ensurePolished()
-        # Keep LibVLC bound to the same native HWND; only refresh its drawable
-        # after Qt has completed the fullscreen layout pass.
-        if self.video_surface.width() > 0 and self.video_surface.height() > 0:
-            self.engine.set_video_output(int(self.video_surface.winId()))
-
     def exit_fullscreen(self):
         if not self._is_fullscreen:
             return
         self._is_fullscreen = False
 
-        # Stop showing the fullscreen HWND before restoring the embedded one.
-        self._fullscreen_video_window.hide()
         if getattr(self, "_fullscreen_was_visible", True):
             if getattr(self, "_fullscreen_was_maximized", False):
                 self.showMaximized()
@@ -1667,19 +1672,29 @@ class KraiMainWindow(QMainWindow):
             self.raise_()
             self.activateWindow()
             self.switch_page("video")
-            self.video_surface.show()
-            QTimer.singleShot(0, self._restore_embedded_video_output)
-            QTimer.singleShot(120, self._restore_embedded_video_output)
-        else:
-            self.video_surface.show()
 
-    def _restore_embedded_video_output(self):
-        if self._is_fullscreen or not self.video_surface.isVisible():
-            return
-        win_id = int(self.video_surface.winId())
-        if win_id and self.engine.player and self.engine.current_path:
-            self.engine.set_video_output(win_id)
+        self.sidebar.show()
+        self.top_bar_widget.show()
+        self.transport_bar.show()
+        self._video_controls_container.show()
+        self._right_col_layout.setContentsMargins(self._fullscreen_saved_right_margins)
+        self._right_col_layout.setSpacing(self._fullscreen_saved_right_spacing)
+        self._video_page_layout.setContentsMargins(self._fullscreen_saved_video_margins)
+        self._video_page_layout.setSpacing(self._fullscreen_saved_video_spacing)
+        self.video_surface.setStyleSheet(self._fullscreen_saved_surface_style)
+        self.video_splitter.setCollapsible(1, False)
+        QTimer.singleShot(0, self._restore_video_layout)
+        QTimer.singleShot(120, self._restore_video_layout)
         self.video_surface.setFocus(Qt.OtherFocusReason)
+
+    def _restore_video_layout(self):
+        if self._is_fullscreen:
+            return
+        self._video_page_layout.activate()
+        sizes = getattr(self, "_fullscreen_saved_splitter_sizes", None)
+        if sizes and len(sizes) == 2:
+            self.video_splitter.setSizes(sizes)
+        self.video_surface.updateGeometry()
 
     def _get_custom_eq_presets(self):
         try:
