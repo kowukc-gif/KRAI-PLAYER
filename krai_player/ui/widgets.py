@@ -134,12 +134,18 @@ class PremiumIconButton(QPushButton):
 
 
 class NeonVisualizerWidget(QWidget):
-    """Three-mode, frequency-reactive silver visualizer with a smooth 60 FPS render loop."""
+    """Multi-style, live 32-band FFT visualizer with a smooth 60 FPS render loop."""
 
     STYLE_LABELS = {
-        "metal": "METAL SPECTRUM",
+        "metal": "PREMIUM SPECTRUM",
         "waves": "LIQUID WAVES",
         "pulse": "BASS PULSE",
+        "neon": "NEON WAVE",
+        "glass": "GLASS SPECTRUM",
+        "classic": "CLASSIC EQ",
+        "circular": "CIRCULAR",
+        "particles": "PARTICLES",
+        "minimal": "MINIMAL",
     }
 
     style_changed = Signal(str)
@@ -419,6 +425,141 @@ class NeonVisualizerWidget(QWidget):
             painter.setFont(QFont("Segoe UI", 8, QFont.DemiBold))
             painter.drawText(QRectF(cx - 65, cy + core_radius + 12, 130, 15), Qt.AlignCenter, "BASS  /  LIVE")
 
+    def _draw_neon_wave(self, painter, w, h):
+        left, right, top, bottom = 18.0, 18.0, 34.0, 22.0
+        plot_w, plot_h = max(1.0, w-left-right), max(1.0, h-top-bottom)
+        base_y = top + plot_h * 0.55
+        colors = [(48, 225, 255), (126, 112, 255), (238, 92, 220)]
+        for layer, color in enumerate(colors):
+            path = QPainterPath()
+            points = []
+            count = max(90, min(220, int(plot_w / 3)))
+            for i in range(count + 1):
+                f = i / count
+                pos = f * 31
+                lo = int(pos)
+                hi = min(31, lo + 1)
+                energy = self.bars[lo] * (1 - (pos-lo)) + self.bars[hi] * (pos-lo)
+                wave = math.sin(f * math.pi * (2.0 + layer) + self._phase * (1.0 + layer*.12) + layer*1.7)
+                y = base_y - wave * plot_h * (.10 + energy * (.25 + layer*.025))
+                points.append(QPointF(left + f*plot_w, y))
+            path.moveTo(points[0])
+            for point in points[1:]:
+                path.lineTo(point)
+            painter.setBrush(Qt.NoBrush)
+            painter.setPen(QPen(QColor(*color, 65), 7.0 if layer == 0 else 4.0, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            painter.drawPath(path)
+            painter.setPen(QPen(QColor(*color, 235), 1.8 if layer == 0 else 1.25, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            painter.drawPath(path)
+
+    def _draw_glass_spectrum(self, painter, w, h):
+        left, right, top, bottom = 18.0, 18.0, 32.0, 20.0
+        plot_w, plot_h = max(1.0, w-left-right), max(1.0, h-top-bottom)
+        gap = max(3.0, min(7.0, plot_w*.008))
+        bar_w = max(3.0, (plot_w-gap*31)/32)
+        for i, value in enumerate(self.bars):
+            x = left + i*(bar_w+gap)
+            bh = max(3.0, value*plot_h)
+            y = top+plot_h-bh
+            rect = QRectF(x, y, bar_w, bh)
+            grad = QLinearGradient(x, y, x+bar_w, y+bh)
+            grad.setColorAt(0, QColor(238, 248, 255, 205))
+            grad.setColorAt(.45, QColor(139, 190, 218, 125))
+            grad.setColorAt(1, QColor(65, 103, 128, 75))
+            painter.setPen(QPen(QColor(225, 244, 255, 110), 1))
+            painter.setBrush(QBrush(grad))
+            painter.drawRoundedRect(rect, bar_w*.42, bar_w*.42)
+            painter.setPen(QPen(QColor(255,255,255,100), 1))
+            painter.drawLine(QPointF(x+bar_w*.25, y+3), QPointF(x+bar_w*.25, top+plot_h-3))
+
+    def _draw_classic_eq(self, painter, w, h):
+        left, right, top, bottom = 20.0, 20.0, 34.0, 22.0
+        plot_w, plot_h = max(1.0,w-left-right), max(1.0,h-top-bottom)
+        columns = 16
+        gap = max(5.0, plot_w*.012)
+        bar_w = max(4.0,(plot_w-gap*(columns-1))/columns)
+        for i in range(columns):
+            energy = self.bars[min(31, i*2)]*.55 + self.bars[min(31, i*2+1)]*.45
+            segments = 12
+            seg_gap = 2.0
+            seg_h = max(2.0,(plot_h-seg_gap*(segments-1))/segments)
+            lit = int(energy*segments+.5)
+            x = left+i*(bar_w+gap)
+            for j in range(segments):
+                y = top+plot_h-(j+1)*seg_h-j*seg_gap
+                active = j < lit
+                if active:
+                    color = QColor(224, 239, 249, 235) if j > 8 else QColor(135, 174, 199, 225)
+                else:
+                    color = QColor(125, 145, 160, 30)
+                painter.setPen(Qt.NoPen)
+                painter.setBrush(color)
+                painter.drawRoundedRect(QRectF(x,y,bar_w,seg_h),2,2)
+
+    def _draw_circular(self, painter, w, h):
+        cx, cy = w/2.0, h/2.0+5.0
+        radius = max(24.0, min(w,h)*.25)
+        painter.setBrush(Qt.NoBrush)
+        painter.setPen(QPen(QColor(190,211,226,40),1.0))
+        painter.drawEllipse(QPointF(cx,cy),radius,radius)
+        count = 96
+        for i in range(count):
+            angle = math.tau*i/count-self._phase*.12
+            energy = self.bars[int(i*32/count)]
+            inner = radius+5
+            outer = inner+4+energy*min(w,h)*.20
+            a = QPointF(cx+math.cos(angle)*inner,cy+math.sin(angle)*inner)
+            b = QPointF(cx+math.cos(angle)*outer,cy+math.sin(angle)*outer)
+            alpha = int(100+energy*150)
+            painter.setPen(QPen(QColor(183,211,230,alpha),1.5+energy*2.0,Qt.SolidLine,Qt.RoundCap))
+            painter.drawLine(a,b)
+        core = QRadialGradient(QPointF(cx-radius*.25,cy-radius*.3),radius*1.5)
+        core.setColorAt(0,QColor(232,242,250,225))
+        core.setColorAt(.55,QColor(86,111,130,180))
+        core.setColorAt(1,QColor(12,19,26,220))
+        painter.setPen(QPen(QColor(235,245,251,150),1.2))
+        painter.setBrush(QBrush(core))
+        painter.drawEllipse(QPointF(cx,cy),radius*.72,radius*.72)
+        painter.setPen(QColor(20,29,37,240))
+        painter.setFont(QFont("Segoe UI",max(10,int(radius*.24)),QFont.Black))
+        painter.drawText(QRectF(cx-radius*.6,cy-12,radius*1.2,24),Qt.AlignCenter,"KRAI")
+
+    def _draw_particles(self, painter, w, h):
+        left, right, top, bottom = 18.0, 18.0, 32.0, 18.0
+        plot_w, plot_h = max(1.0,w-left-right), max(1.0,h-top-bottom)
+        for i in range(32):
+            energy = self.bars[i]
+            x = left+(i+.5)*plot_w/32
+            for j in range(5):
+                threshold = (j+1)/5
+                if energy < threshold*.78:
+                    continue
+                drift = math.sin(self._phase*1.7+i*.83+j*1.9)*3.0
+                y = top+plot_h-(j+1)*plot_h/5-drift
+                size = 1.8+energy*3.4
+                alpha = int(75+energy*160)
+                painter.setPen(Qt.NoPen)
+                painter.setBrush(QColor(192,220,239,alpha))
+                painter.drawEllipse(QPointF(x+drift,y),size,size)
+
+    def _draw_minimal(self, painter, w, h):
+        left, right, top, bottom = 18.0, 18.0, 38.0, 26.0
+        plot_w, plot_h = max(1.0,w-left-right), max(1.0,h-top-bottom)
+        base = top+plot_h*.68
+        path = QPainterPath()
+        for i,value in enumerate(self.bars):
+            x=left+i*plot_w/31
+            y=base-value*plot_h*.62
+            if i==0: path.moveTo(x,y)
+            else: path.lineTo(x,y)
+        painter.setPen(QPen(QColor(218,232,242,35),7,Qt.SolidLine,Qt.RoundCap,Qt.RoundJoin))
+        painter.setBrush(Qt.NoBrush)
+        painter.drawPath(path)
+        painter.setPen(QPen(QColor(224,237,246,225),1.7,Qt.SolidLine,Qt.RoundCap,Qt.RoundJoin))
+        painter.drawPath(path)
+        painter.setPen(QPen(QColor(193,211,225,85),1,Qt.DotLine))
+        painter.drawLine(QPointF(left,base),QPointF(w-right,base))
+
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
@@ -431,12 +572,18 @@ class NeonVisualizerWidget(QWidget):
         clip = QPainterPath()
         clip.addRoundedRect(QRectF(7, 25, max(0, w - 14), max(0, h - 32)), 12, 12)
         painter.setClipPath(clip)
-        if self._style == "waves":
-            self._draw_liquid_waves(painter, w, h)
-        elif self._style == "pulse":
-            self._draw_bass_pulse(painter, w, h)
-        else:
-            self._draw_metal_spectrum(painter, w, h)
+        renderers = {
+            "metal": self._draw_metal_spectrum,
+            "waves": self._draw_liquid_waves,
+            "pulse": self._draw_bass_pulse,
+            "neon": self._draw_neon_wave,
+            "glass": self._draw_glass_spectrum,
+            "classic": self._draw_classic_eq,
+            "circular": self._draw_circular,
+            "particles": self._draw_particles,
+            "minimal": self._draw_minimal,
+        }
+        renderers.get(self._style, self._draw_metal_spectrum)(painter, w, h)
         painter.restore()
         painter.end()
 
