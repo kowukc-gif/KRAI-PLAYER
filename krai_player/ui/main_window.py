@@ -878,6 +878,7 @@ class KraiMainWindow(QMainWindow):
         window = getattr(self, "_visualizer_fullscreen_window", None)
         self.visualizer.hide()
         self.visualizer.setParent(self._visualizer_host)
+        self.visualizer.setMinimumHeight(90)
         self._visualizer_layout.insertWidget(self._visualizer_layout_index, self.visualizer)
         self.visualizer.show()
         if window:
