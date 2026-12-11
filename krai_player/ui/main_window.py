@@ -1125,6 +1125,7 @@ class KraiMainWindow(QMainWindow):
         self.fullscreen_repeat_btn.setCheckable(True)
         self.fullscreen_repeat_btn.setToolTip("Режим повтора")
         self.fullscreen_repeat_btn.clicked.connect(self.cycle_repeat_mode)
+        self._refresh_repeat_icon()
         transport.addWidget(self.fullscreen_repeat_btn)
 
         transport.addStretch()
