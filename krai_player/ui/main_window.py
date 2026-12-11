@@ -174,11 +174,8 @@ class _WindowsVideoInputFilter(QAbstractNativeEventFilter):
     WM_LBUTTONDBLCLK = 0x0203
     WM_RBUTTONUP = 0x0205
 
-    class _Point(ctypes.Structure):
-        _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
-
     class _Message(ctypes.Structure):
-        _fields_ = [("hwnd", ctypes.c_void_p), ("message", ctypes.c_uint), ("wParam", ctypes.c_size_t), ("lParam", ctypes.c_ssize_t), ("time", ctypes.c_uint), ("pt", _Point)]
+        _fields_ = [("hwnd", ctypes.c_void_p), ("message", ctypes.c_uint), ("wParam", ctypes.c_size_t), ("lParam", ctypes.c_ssize_t), ("time", ctypes.c_uint), ("pt", ctypes.c_long * 2)]
 
     def __init__(self, owner):
         super().__init__()
@@ -204,9 +201,11 @@ class _WindowsVideoInputFilter(QAbstractNativeEventFilter):
         return False
 
     def nativeEventFilter(self, event_type, message):
-        if not self._user32 or not event_type.startswith(b"windows_"):
+        if not self._user32:
             return False, 0
         try:
+            if not bytes(event_type).startswith(b"windows_"):
+                return False, 0
             msg = ctypes.cast(int(message), ctypes.POINTER(self._Message)).contents
             if not self._belongs_to_video(msg.hwnd):
                 return False, 0
