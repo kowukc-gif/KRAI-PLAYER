@@ -147,6 +147,48 @@ try {
     & $PythonExe -m pip install --disable-pip-version-check pefile
     if ($LASTEXITCODE -ne 0) { throw "Installing the PE verification helper failed." }
 
+    # Keep PE verification in a standalone script. Passing a long Python -c
+    # expression through PowerShell can split quoted text into extra arguments.
+    $PeVerifyScript = Join-Path $Tools "verify_rtss_export.py"
+    $PeVerifyContent = @'
+import sys
+import pefile
+
+if len(sys.argv) != 3:
+    raise SystemExit("Usage: verify_rtss_export.py <exe-path> <label>")
+
+exe_path, label = sys.argv[1], sys.argv[2]
+pe = pefile.PE(exe_path)
+
+export_directory = getattr(pe, "DIRECTORY_ENTRY_EXPORT", None)
+if export_directory is None:
+    raise SystemExit(f"{label}: PE export directory is missing")
+
+matches = [
+    item for item in export_directory.symbols
+    if item.name == b"RTSSHooksCompatibility"
+]
+if not matches:
+    raise SystemExit(f"{label}: RTSSHooksCompatibility export is missing")
+
+value = pe.get_data(matches[0].address, 4)
+if len(value) != 4:
+    raise SystemExit(f"{label}: could not read the exported DWORD")
+
+compatibility = int.from_bytes(value, "little")
+if compatibility != 0:
+    raise SystemExit(
+        f"{label}: RTSSHooksCompatibility is 0x{compatibility:08X}, expected 0"
+    )
+
+print(f"{label}: RTSSHooksCompatibility export verified (0x00000000)")
+'@
+    [System.IO.File]::WriteAllText(
+        $PeVerifyScript,
+        $PeVerifyContent,
+        [System.Text.UTF8Encoding]::new($false)
+    )
+
     $PyInstallerVersion = & $PythonExe -c "import PyInstaller; print(PyInstaller.__version__)"
     if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($PyInstallerVersion)) {
         throw "Could not determine the installed PyInstaller version."
@@ -212,6 +254,8 @@ exit /b %errorlevel%
 
     $CustomBootloader = Join-Path $PyInstallerSource.FullName "PyInstaller\bootloader\Windows-64bit-intel\runw.exe"
     if (!(Test-Path $CustomBootloader)) { throw "The custom windowed PyInstaller bootloader was not created." }
+    & $PythonExe $PeVerifyScript $CustomBootloader "Custom PyInstaller bootloader"
+    if ($LASTEXITCODE -ne 0) { throw "The custom PyInstaller bootloader does not contain a valid RTSS compatibility export." }
     $InstalledPyInstaller = & $PythonExe -c "import pathlib, PyInstaller; print(pathlib.Path(PyInstaller.__file__).resolve().parent)"
     if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($InstalledPyInstaller)) {
         throw "Could not locate the installed PyInstaller package."
@@ -235,8 +279,7 @@ if ($LASTEXITCODE -ne 0) { throw "Asset generation failed." }
     $appExe = Join-Path $DistDir "KRAI_PLAYER\KRAI_PLAYER.exe"
     if (!(Test-Path $appExe)) { throw "PyInstaller did not create KRAI_PLAYER.exe." }
 
-    $PeVerify = 'import pefile,sys; pe=pefile.PE(sys.argv[1]); symbols=pe.DIRECTORY_ENTRY_EXPORT.symbols; symbol=next((item for item in symbols if item.name==b"RTSSHooksCompatibility"), None); assert symbol is not None, "RTSS compatibility export missing"; data=pe.get_data(symbol.address,4); assert len(data)==4 and int.from_bytes(data,"little")==0, "RTSS compatibility export has wrong value"; print("Verified RTSSHooksCompatibility export: 0")'
-    & $PythonExe -c $PeVerify $appExe
+    & $PythonExe $PeVerifyScript $appExe "KRAI_PLAYER.exe"
     if ($LASTEXITCODE -ne 0) { throw "KRAI_PLAYER.exe is missing the RTSS compatibility export." }
     $appVlcDir = Join-Path $DistDir "KRAI_PLAYER\vlc"
 
