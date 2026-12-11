@@ -490,6 +490,7 @@ class KraiMainWindow(QMainWindow):
         self.engine = KraiPlaybackEngine(self)
         self.scanner: LibraryScannerWorker | None = None
         self.play_queue: list[dict] = []
+        self._music_playlist_items: list[dict] | None = None
         self.queue_index: int = -1
         self.shuffle_enabled = self.db.get_setting("shuffle", "0") == "1"
         self.repeat_mode = self.db.get_setting("repeat_mode", "off")
@@ -748,10 +749,23 @@ class KraiMainWindow(QMainWindow):
         right = QFrame()
         right.setProperty("class", "GlassPanel")
         rl = QVBoxLayout(right)
+        music_actions = QHBoxLayout()
+        music_actions.setSpacing(8)
+        add_tracks_btn = QPushButton("＋ Добавить песни")
+        add_tracks_btn.setProperty("class", "NeonPrimary")
+        add_tracks_btn.clicked.connect(self.dialog_add_music_tracks)
+        clear_playlist_btn = QPushButton("Очистить плейлист")
+        clear_playlist_btn.setProperty("class", "GlassButton")
+        clear_playlist_btn.setToolTip("Убрать все песни из списка, не удаляя файлы с диска")
+        clear_playlist_btn.clicked.connect(self.clear_music_playlist)
         play_all = QPushButton("▶ Играть всё")
-        play_all.setProperty("class", "NeonPrimary")
+        play_all.setProperty("class", "GlassButton")
         play_all.clicked.connect(self.play_all_music)
-        rl.addWidget(play_all, 0, Qt.AlignRight)
+        music_actions.addWidget(add_tracks_btn)
+        music_actions.addWidget(clear_playlist_btn)
+        music_actions.addStretch()
+        music_actions.addWidget(play_all)
+        rl.addLayout(music_actions)
         self.music_list = QListWidget()
         self.music_list.setIconSize(QSize(62, 62))
         self.music_list.setSpacing(4)
@@ -1358,7 +1372,21 @@ class KraiMainWindow(QMainWindow):
         self._populate_grid(self.video_grid, self.db.get_all_media("video", search, sort_by))
 
         self.music_list.clear()
-        for track in self.db.get_all_media("audio", search, sort_by):
+        source_tracks = (
+            self._music_playlist_items
+            if self._music_playlist_items is not None
+            else self.db.get_all_media("audio", search, sort_by)
+        )
+        if self._music_playlist_items is not None and search:
+            needle = search.casefold()
+            source_tracks = [
+                track for track in source_tracks
+                if needle in str(track.get("title", "")).casefold()
+                or needle in str(track.get("artist", "")).casefold()
+                or needle in str(track.get("album", "")).casefold()
+                or needle in str(track.get("file_path", "")).casefold()
+            ]
+        for track in source_tracks:
             title = track.get("title") or os.path.splitext(os.path.basename(track.get("file_path", "")))[0]
             artist = track.get("artist") or "Неизвестный исполнитель"
             album = track.get("album") or "Без альбома"
@@ -1488,9 +1516,57 @@ class KraiMainWindow(QMainWindow):
         self.db.mark_played(target_path)
 
     def play_all_music(self):
-        tracks = self.db.get_all_media("audio")
+        tracks = [
+            self.music_list.item(i).data(Qt.UserRole)
+            for i in range(self.music_list.count())
+            if self.music_list.item(i).data(Qt.UserRole)
+        ]
         if tracks:
             self.play_media_item(tracks[0], queue=tracks)
+
+    def clear_music_playlist(self):
+        self._music_playlist_items = []
+        if self.play_queue and self.engine.current_media_info and self.engine.current_media_info.get("media_type") == "audio":
+            self.play_queue = []
+            self.queue_index = -1
+        self.music_list.clear()
+        self.music_title_lbl.setText("Плейлист пуст")
+        self.music_artist_lbl.setText("Добавьте новые песни")
+        NeonToast(self, "Плейлист очищен — файлы на диске не удалены")
+
+    def dialog_add_music_tracks(self):
+        paths, _ = QFileDialog.getOpenFileNames(
+            self,
+            "Добавить песни в плейлист",
+            "",
+            "Аудиофайлы (*.mp3 *.flac *.wav *.m4a *.aac *.ogg *.opus *.wma);;Все файлы (*.*)",
+        )
+        if not paths:
+            return
+        if self._music_playlist_items is None:
+            self._music_playlist_items = [
+                self.music_list.item(i).data(Qt.UserRole)
+                for i in range(self.music_list.count())
+                if self.music_list.item(i).data(Qt.UserRole)
+            ]
+        known = {
+            os.path.normcase(os.path.abspath(item.get("file_path", "")))
+            for item in self._music_playlist_items
+        }
+        added_count = 0
+        for path in paths:
+            if not os.path.isfile(path) or classify_file(path) != "audio":
+                continue
+            meta = extract_metadata(path)
+            self.db.upsert_media(meta)
+            track = self.db.get_media_by_path(path) or meta
+            key = os.path.normcase(os.path.abspath(track.get("file_path", path)))
+            if key not in known:
+                self._music_playlist_items.append(track)
+                known.add(key)
+                added_count += 1
+        self.refresh_all_views()
+        NeonToast(self, f"Добавлено песен: {added_count}" if added_count else "Новые песни не добавлены")
 
     def play_next(self):
         if not self.play_queue:
