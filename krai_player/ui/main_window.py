@@ -1711,11 +1711,8 @@ class KraiMainWindow(QMainWindow):
             it.setToolTip(f"{title}\n{artist}\n{album}\n{track.get('file_path', '')}")
             self.music_list.addItem(it)
 
-        self.playlists_list.clear()
-        for pl in self.db.get_playlists():
-            it = QListWidgetItem(f"≣  {pl['name']} ({pl['track_count']})")
-            it.setData(Qt.UserRole, pl)
-            self.playlists_list.addItem(it)
+        # Playlist UI was removed from the main navigation. Do not refresh
+        # widgets that are no longer constructed during window initialization.
 
         self.folders_list.clear()
         for f in self.db.get_watched_folders():
