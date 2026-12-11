@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QFrame, QStackedWidget, QLineEdit, QComboBox, QSlider, QFileDialog,
     QScrollArea, QGridLayout, QListWidget, QListWidgetItem, QInputDialog, QCheckBox,
-    QMenu
+    QMenu, QDialog, QFormLayout, QDialogButtonBox, QKeySequenceEdit
 )
 from ..core.database import MediaDatabase
 from ..core.metadata import extract_metadata, classify_file, LibraryScannerWorker
@@ -437,8 +437,16 @@ class KraiMainWindow(QMainWindow):
         self.eq_preset_combo = QComboBox()
         for name in list(EQ_PRESETS.keys()) + ["Custom"]:
             self.eq_preset_combo.addItem(name)
+        custom_presets = self._get_custom_eq_presets()
+        for custom_name in custom_presets:
+            if self.eq_preset_combo.findText(custom_name) < 0:
+                self.eq_preset_combo.addItem(custom_name)
         self.eq_preset_combo.currentTextChanged.connect(self.on_eq_preset_changed)
         eq_top.addWidget(self.eq_preset_combo)
+        save_eq_btn = QPushButton("＋ Сохранить пресет")
+        save_eq_btn.setProperty("class", "NeonSecondary")
+        save_eq_btn.clicked.connect(self.save_eq_preset)
+        eq_top.addWidget(save_eq_btn)
         ll.addLayout(eq_top)
 
         bands_row = QHBoxLayout()
@@ -579,6 +587,15 @@ class KraiMainWindow(QMainWindow):
         sc_row.addStretch()
         pl.addLayout(sc_row)
 
+        shortcut_row = QHBoxLayout()
+        shortcut_row.addWidget(QLabel("Управление клавиатурой:"))
+        shortcut_btn = QPushButton("Настроить горячие клавиши")
+        shortcut_btn.setProperty("class", "NeonSecondary")
+        shortcut_btn.clicked.connect(self.open_shortcuts_dialog)
+        shortcut_row.addWidget(shortcut_btn)
+        shortcut_row.addStretch()
+        pl.addLayout(shortcut_row)
+
         self.folders_list = QListWidget()
         pl.addWidget(self.folders_list, 1)
         lay.addWidget(panel)
@@ -682,45 +699,109 @@ class KraiMainWindow(QMainWindow):
         self.engine.position_changed.connect(self._sync_mini_player_position)
         self.engine.media_loaded.connect(self._sync_mini_player_track)
 
+    def _shortcut_definitions(self):
+        return {
+            "play_pause": ("Пауза / Продолжить", "Space", self.engine.toggle_play_pause),
+            "seek_forward": ("Перемотка вперёд на 10 секунд", "Right", lambda: self.engine.seek_relative_ms(10000)),
+            "seek_back": ("Перемотка назад на 10 секунд", "Left", lambda: self.engine.seek_relative_ms(-10000)),
+            "volume_up": ("Увеличить громкость", "Up", lambda: self.vol_slider.setValue(min(125, self.vol_slider.value() + 5))),
+            "volume_down": ("Уменьшить громкость", "Down", lambda: self.vol_slider.setValue(max(0, self.vol_slider.value() - 5))),
+            "mute": ("Выключить / включить звук", "M", self.toggle_mute),
+            "next": ("Следующий трек", "N", self.play_next),
+            "previous": ("Предыдущий трек", "P", self.play_previous),
+            "mini_player": ("Мини-плеер", "Ctrl+M", self.toggle_mini_player),
+            "open_file": ("Открыть файл", "Ctrl+O", self.dialog_open_files),
+            "fullscreen": ("Полный экран", "F", self.toggle_fullscreen),
+            "seek_forward_60": ("Перемотка вперёд на 60 секунд", "Ctrl+Right", lambda: self.engine.seek_relative_ms(60000)),
+            "seek_back_60": ("Перемотка назад на 60 секунд", "Ctrl+Left", lambda: self.engine.seek_relative_ms(-60000)),
+            "frame_step": ("Следующий кадр", "Alt+Right", self.engine.step_frame),
+            "snapshot": ("Снимок кадра", "Ctrl+Shift+S", self.save_video_snapshot),
+            "subtitle_delay_back": ("Задержка субтитров −50 мс", "[", lambda: self.engine.adjust_subtitle_delay(-50000)),
+            "subtitle_delay_forward": ("Задержка субтитров +50 мс", "]", lambda: self.engine.adjust_subtitle_delay(50000)),
+            "audio_delay_back": ("Задержка аудио −50 мс", "Ctrl+[", lambda: self.engine.adjust_audio_delay(-50000)),
+            "audio_delay_forward": ("Задержка аудио +50 мс", "Ctrl+]", lambda: self.engine.adjust_audio_delay(50000)),
+            "exit_fullscreen": ("Выход из полного экрана", "Esc", self.exit_fullscreen),
+        }
+
     def _setup_shortcuts(self):
-        QShortcut(QKeySequence(Qt.Key_Space), self, activated=self.engine.toggle_play_pause)
-        QShortcut(QKeySequence(Qt.Key_Right), self, activated=lambda: self.engine.seek_relative_ms(10000))
-        QShortcut(QKeySequence(Qt.Key_Left), self, activated=lambda: self.engine.seek_relative_ms(-10000))
-        QShortcut(QKeySequence(Qt.Key_Up), self, activated=lambda: self.vol_slider.setValue(min(125, self.vol_slider.value() + 5)))
-        QShortcut(QKeySequence(Qt.Key_Down), self, activated=lambda: self.vol_slider.setValue(max(0, self.vol_slider.value() - 5)))
-        QShortcut(QKeySequence("M"), self, activated=self.toggle_mute)
-        QShortcut(QKeySequence("N"), self, activated=self.play_next)
-        QShortcut(QKeySequence("P"), self, activated=self.play_previous)
-        QShortcut(QKeySequence("Ctrl+M"), self, activated=self.toggle_mini_player)
-        QShortcut(QKeySequence("Ctrl+O"), self, activated=self.dialog_open_files)
-        QShortcut(QKeySequence("F"), self, activated=self.toggle_fullscreen)
-        QShortcut(QKeySequence("Ctrl+Right"), self, activated=lambda: self.engine.seek_relative_ms(60000))
-        QShortcut(QKeySequence("Ctrl+Left"), self, activated=lambda: self.engine.seek_relative_ms(-60000))
-        QShortcut(QKeySequence("Alt+Right"), self, activated=self.engine.step_frame)
-        QShortcut(QKeySequence("Alt+Left"), self, activated=lambda: self.engine.seek_relative_ms(-40))
-        QShortcut(QKeySequence("Ctrl+Shift+S"), self, activated=self.save_video_snapshot)
-        QShortcut(QKeySequence("["), self, activated=lambda: self.engine.adjust_subtitle_delay(-50000))
-        QShortcut(QKeySequence("]"), self, activated=lambda: self.engine.adjust_subtitle_delay(50000))
-        QShortcut(QKeySequence("Ctrl+["), self, activated=lambda: self.engine.adjust_audio_delay(-50000))
-        QShortcut(QKeySequence("Ctrl+]"), self, activated=lambda: self.engine.adjust_audio_delay(50000))
-        # ApplicationShortcut keeps video controls active while the main window is hidden in fullscreen.
-        for shortcut in self.findChildren(QShortcut):
-            if shortcut.key().toString() in {
-                "Ctrl+Right", "Ctrl+Left", "Alt+Right", "Alt+Left",
-                "Ctrl+Shift+S", "[", "]", "Ctrl+[", "Ctrl+]"
+        saved = {}
+        try:
+            saved = json.loads(self.db.get_setting("hotkeys", "{}"))
+            if not isinstance(saved, dict):
+                saved = {}
+        except (TypeError, ValueError):
+            saved = {}
+
+        self._shortcut_objects = []
+        for key, (_label, default_sequence, callback) in self._shortcut_definitions().items():
+            sequence = str(saved.get(key, default_sequence)).strip() or default_sequence
+            shortcut = QShortcut(QKeySequence(sequence), self)
+            shortcut.activated.connect(callback)
+            self._shortcut_objects.append(shortcut)
+            if key in {
+                "seek_forward_60", "seek_back_60", "frame_step", "snapshot",
+                "subtitle_delay_back", "subtitle_delay_forward",
+                "audio_delay_back", "audio_delay_forward", "exit_fullscreen"
             }:
                 shortcut.setContext(Qt.ApplicationShortcut)
-        QShortcut(QKeySequence(Qt.Key_Escape), self, activated=self.exit_fullscreen)
+
+    def open_shortcuts_dialog(self):
+        definitions = self._shortcut_definitions()
+        try:
+            saved = json.loads(self.db.get_setting("hotkeys", "{}"))
+            if not isinstance(saved, dict):
+                saved = {}
+        except (TypeError, ValueError):
+            saved = {}
+
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Горячие клавиши KRAI PLAYER")
+        dialog.setMinimumWidth(520)
+        layout = QVBoxLayout(dialog)
+        form = QFormLayout()
+        editors = {}
+        for key, (label, default_sequence, _callback) in definitions.items():
+            editor = QKeySequenceEdit(QKeySequence(str(saved.get(key, default_sequence))))
+            editor.setClearButtonEnabled(True)
+            editors[key] = editor
+            form.addRow(label, editor)
+        layout.addLayout(form)
+        buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+
+        if dialog.exec() != QDialog.Accepted:
+            return
+
+        updated = {key: editor.keySequence().toString() for key, editor in editors.items()}
+        assigned = [value for value in updated.values() if value]
+        if len(assigned) != len(set(assigned)):
+            NeonToast(self, "Одна комбинация назначена нескольким действиям", is_error=True)
+            return
+
+        self.db.set_setting("hotkeys", json.dumps(updated, ensure_ascii=False))
+        for shortcut in self._shortcut_objects:
+            shortcut.setEnabled(False)
+            shortcut.deleteLater()
+        self._setup_shortcuts()
+        NeonToast(self, "Горячие клавиши сохранены")
 
     def _restore_saved_settings(self):
         vol = int(self.db.get_setting("volume", "80"))
         self.vol_slider.setValue(vol)
         self.engine.set_volume(vol)
-        bands = json.loads(self.db.get_setting("eq_bands", "[0,0,0,0,0,0,0,0,0,0]"))
+        try:
+            bands = json.loads(self.db.get_setting("eq_bands", "[0,0,0,0,0,0,0,0,0,0]"))
+            if not isinstance(bands, list):
+                raise ValueError("EQ bands must be a list")
+        except (TypeError, ValueError):
+            bands = [0.0] * 10
+        bands = (bands + [0.0] * 10)[:10]
         preamp = float(self.db.get_setting("eq_preamp", "0.0"))
-        for i, b in enumerate(bands[:10]):
+        for i, band in enumerate(bands):
             self.eq_sliders[i].blockSignals(True)
-            self.eq_sliders[i].setValue(int(b * 10))
+            self.eq_sliders[i].setValue(int(max(-15.0, min(15.0, float(band))) * 10))
             self.eq_sliders[i].blockSignals(False)
         self.engine.set_equalizer(preamp, bands)
 
@@ -1029,20 +1110,56 @@ class KraiMainWindow(QMainWindow):
         self.showNormal()
         self.switch_page("video")
 
+    def _get_custom_eq_presets(self):
+        try:
+            presets = json.loads(self.db.get_setting("eq_custom_presets", "{}"))
+            return presets if isinstance(presets, dict) else {}
+        except (TypeError, ValueError):
+            return {}
+
+    def save_eq_preset(self):
+        name, accepted = QInputDialog.getText(self, "Сохранить эквалайзер", "Название пресета:")
+        name = name.strip()
+        if not accepted or not name:
+            return
+        if name in EQ_PRESETS:
+            NeonToast(self, "Это название зарезервировано для встроенного пресета", is_error=True)
+            return
+        presets = self._get_custom_eq_presets()
+        presets[name] = {
+            "preamp": float(self.db.get_setting("eq_preamp", "0.0")),
+            "bands": [slider.value() / 10.0 for slider in self.eq_sliders],
+        }
+        self.db.set_setting("eq_custom_presets", json.dumps(presets, ensure_ascii=False))
+        if self.eq_preset_combo.findText(name) < 0:
+            self.eq_preset_combo.addItem(name)
+        self.eq_preset_combo.setCurrentText(name)
+        NeonToast(self, f"Пресет «{name}» сохранён")
+
     def on_eq_preset_changed(self, preset_name: str):
+        custom = self._get_custom_eq_presets()
         if preset_name in EQ_PRESETS:
             preamp, bands = EQ_PRESETS[preset_name]
-            for i, val in enumerate(bands):
-                self.eq_sliders[i].blockSignals(True)
-                self.eq_sliders[i].setValue(int(val * 10))
-                self.eq_sliders[i].blockSignals(False)
-            self.engine.set_equalizer(preamp, bands)
-            self.db.set_setting("eq_preset", preset_name)
-            self.db.set_setting("eq_bands", json.dumps(bands))
+        elif preset_name in custom:
+            preset = custom[preset_name]
+            preamp = float(preset.get("preamp", 0.0))
+            bands = preset.get("bands", [0.0] * 10)
+        else:
+            return
+        bands = (list(bands) + [0.0] * 10)[:10]
+        for i, val in enumerate(bands):
+            self.eq_sliders[i].blockSignals(True)
+            self.eq_sliders[i].setValue(int(max(-15.0, min(15.0, float(val))) * 10))
+            self.eq_sliders[i].blockSignals(False)
+        self.engine.set_equalizer(preamp, bands)
+        self.db.set_setting("eq_preset", preset_name)
+        self.db.set_setting("eq_preamp", str(preamp))
+        self.db.set_setting("eq_bands", json.dumps(bands))
 
     def on_eq_slider_moved(self, band_idx: int, db_val: float):
         bands = [sl.value() / 10.0 for sl in self.eq_sliders]
-        self.engine.set_equalizer(0.0, bands)
+        preamp = float(self.db.get_setting("eq_preamp", "0.0"))
+        self.engine.set_equalizer(preamp, bands)
         self.db.set_setting("eq_preset", "Custom")
         self.db.set_setting("eq_bands", json.dumps(bands))
 
