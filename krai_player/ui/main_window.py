@@ -828,7 +828,12 @@ class KraiMainWindow(QMainWindow):
 
         self.repeat_btn = QPushButton("↻")
         self.repeat_btn.setProperty("class", "TransportBtn")
+        self.repeat_btn.setObjectName("RepeatModeButton")
+        self.repeat_btn.setCheckable(True)
+        self.repeat_btn.setCursor(Qt.PointingHandCursor)
+        self.repeat_btn.setToolTip("Повтор выключен")
         self.repeat_btn.clicked.connect(self.cycle_repeat_mode)
+        self._update_repeat_button()
         btns.addWidget(self.repeat_btn)
         btns.addStretch()
         mid.addLayout(btns)
@@ -1264,11 +1269,29 @@ class KraiMainWindow(QMainWindow):
         self.shuffle_enabled = not self.shuffle_enabled
         self.db.set_setting("shuffle", "1" if self.shuffle_enabled else "0")
 
+    def _update_repeat_button(self):
+        """Keep repeat control compact; communicate its mode through a premium state."""
+        labels = {
+            "off": ("↻", "Повтор выключен"),
+            "all": ("↻", "Повтор всего плейлиста"),
+            "one": ("↻¹", "Повтор текущего трека"),
+        }
+        glyph, tooltip = labels.get(self.repeat_mode, labels["off"])
+        self.repeat_btn.setText(glyph)
+        self.repeat_btn.setToolTip(tooltip)
+        self.repeat_btn.setChecked(self.repeat_mode != "off")
+        self.repeat_btn.setProperty("repeatMode", self.repeat_mode)
+        style = self.repeat_btn.style()
+        style.unpolish(self.repeat_btn)
+        style.polish(self.repeat_btn)
+        self.repeat_btn.update()
+
     def cycle_repeat_mode(self):
         order = ["off", "all", "one"]
-        self.repeat_mode = order[(order.index(self.repeat_mode) + 1) % 3]
+        current = self.repeat_mode if self.repeat_mode in order else "off"
+        self.repeat_mode = order[(order.index(current) + 1) % 3]
         self.db.set_setting("repeat_mode", self.repeat_mode)
-        self.repeat_btn.setText({"off": "↻", "all": "↻ All", "one": "↻ 1"}[self.repeat_mode])
+        self._update_repeat_button()
 
     def on_tracks_updated(self, audio_tracks: list, sub_tracks: list):
         # VLC track lists can refresh more than once after opening a file.
