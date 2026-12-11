@@ -81,6 +81,8 @@ class KraiPlaybackEngine(QObject):
         self._phase: float = 0.0
         self._subtitle_delay_us: int = 0
         self._audio_delay_us: int = 0
+        self._ab_loop_start_ms: int | None = None
+        self._ab_loop_end_ms: int | None = None
         self._video_adjustments = {"brightness": 1.0, "contrast": 1.0, "saturation": 1.0}
 
         self._init_vlc()
@@ -135,6 +137,7 @@ class KraiPlaybackEngine(QObject):
         self.current_path = os.path.normpath(file_path)
         self.current_media_info = media_info or {"file_path": self.current_path, "title": Path(file_path).stem}
         self._pending_seek_ms = max(0, int(resume_ms))
+        self.clear_ab_loop()
 
         if self.video_widget_id:
             self.set_video_output(self.video_widget_id)
@@ -311,6 +314,23 @@ class KraiPlaybackEngine(QObject):
         except Exception:
             pass
 
+    # --- A-B segment repeat ---
+    def set_ab_loop_start(self) -> int:
+        self._ab_loop_start_ms = self.get_position_ms()
+        self._ab_loop_end_ms = None
+        return self._ab_loop_start_ms
+
+    def set_ab_loop_end(self) -> bool:
+        end_ms = self.get_position_ms()
+        if self._ab_loop_start_ms is None or end_ms <= self._ab_loop_start_ms:
+            return False
+        self._ab_loop_end_ms = end_ms
+        return True
+
+    def clear_ab_loop(self):
+        self._ab_loop_start_ms = None
+        self._ab_loop_end_ms = None
+
     # --- Video controls inspired by desktop media players ---
     def step_frame(self):
         if not self.player:
@@ -415,6 +435,9 @@ class KraiPlaybackEngine(QObject):
 
             dur = self.player.get_length()
             cur = self.player.get_time()
+            if self._ab_loop_start_ms is not None and self._ab_loop_end_ms is not None and cur >= self._ab_loop_end_ms:
+                self.player.set_time(self._ab_loop_start_ms)
+                cur = self._ab_loop_start_ms
             if self._pending_seek_ms > 0 and dur > 0:
                 seek_to = min(self._pending_seek_ms, max(0, dur - 2000))
                 self._pending_seek_ms = 0
