@@ -27,3 +27,8 @@ The `feature/player-ui-upgrade` branch contains an in-progress UI and playback u
 - Expanded recognized audio and video file extensions (actual playback depends on the bundled LibVLC codecs).
 
 The interface and playback upgrade are still in progress. The visualizer's current signal generation and some video context-menu options still need further implementation. Do not treat this preview as a stable release until the latest Windows workflow, installer and real-device playback tests have passed.
+
+
+### Library safety
+
+Folder rescans do not delete media records when a file is temporarily unavailable. This preserves favorites, playback history, and playlist entries when external drives or network folders are disconnected. Missing-file status is counted for diagnostics; the library record remains available until the file is found again or the user explicitly removes it.
