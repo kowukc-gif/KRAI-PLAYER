@@ -1,6 +1,7 @@
+import math
 import os
-from PySide6.QtCore import Qt, Signal, QTimer, QRectF
-from PySide6.QtGui import QPainter, QColor, QLinearGradient, QPixmap, QFont, QBrush, QPen, QPainterPath
+from PySide6.QtCore import Qt, Signal, QTimer, QRectF, QPointF
+from PySide6.QtGui import QPainter, QColor, QLinearGradient, QPixmap, QFont, QBrush, QPen, QPainterPath, QRadialGradient
 from PySide6.QtWidgets import (
     QWidget, QFrame, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QGraphicsDropShadowEffect, QSplashScreen
@@ -26,68 +27,151 @@ def format_ms(ms: int) -> str:
 
 
 class NeonVisualizerWidget(QWidget):
+    """Premium audio visualizer with Spectrum, Bass Pulse and Liquid Waves."""
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.bars = [0.06] * 32
-        self.mode = "bars"
-        self.accent_color = "#C7D0DC"
-        self.setMinimumHeight(90)
+        self.bars=[0.06]*32
+        self.mode="spectrum"
+        self.accent_color="#C7D0DC"
+        self._phase=0.0
+        self.setMinimumHeight(150)
 
-    def set_accent_color(self, color: str):
-        self.accent_color = color or "#C7D0DC"
+    def set_accent_color(self,color):
+        self.accent_color=color or "#C7D0DC"
         self.update()
 
-    def set_mode(self, mode: str):
-        self.mode = mode if mode in ("bars", "mirror", "wave") else "bars"
+    def set_mode(self,mode):
+        self.mode=mode if mode in ("spectrum","bass","liquid") else "spectrum"
         self.update()
 
-    def update_bars(self, values: list[float]):
-        self.bars = values
-        self.update()
+    def update_bars(self,values):
+        if values:
+            self.bars=[max(0.02,min(1.0,float(v))) for v in values[:64]]
+            self.update()
 
-    def paintEvent(self, event):
-        painter = QPainter(self)
+    def paintEvent(self,event):
+        painter=QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
-        w, h = self.width(), self.height()
-        n = len(self.bars)
-        if n == 0:
-            return
-        if self.mode == "wave":
-            path = QPainterPath()
-            for i, value in enumerate(self.bars):
-                x = 8 + (w - 16) * i / max(1, n - 1)
-                y = h / 2 - (value - 0.5) * h * 0.78
-                if i == 0:
-                    path.moveTo(x, y)
-                else:
-                    path.lineTo(x, y)
-            glow = QColor(self.accent_color)
-            glow.setAlpha(70)
-            painter.setPen(QPen(glow, 7))
-            painter.drawPath(path)
-            painter.setPen(QPen(QColor(self.accent_color), 2.4))
-            painter.drawPath(path)
-            return
-        gap = 4
-        bar_w = max(3.0, (w - gap * (n + 1)) / n)
-        for i, val in enumerate(self.bars):
-            bh = max(4.0, val * (h / 2 - 7 if self.mode == "mirror" else h - 12))
-            x = gap + i * (bar_w + gap)
-            grad = QLinearGradient(x, h, x, 0)
-            accent = QColor(self.accent_color)
-            deep = accent.darker(155)
-            bright = accent.lighter(145)
-            grad.setColorAt(0.0, deep)
-            grad.setColorAt(0.58, accent)
-            grad.setColorAt(1.0, bright)
+        w,h=self.width(),self.height()
+        if w<2 or h<2:return
+        accent=QColor(self.accent_color)
+        ambient=QLinearGradient(0,0,w,h)
+        ambient.setColorAt(0.0,QColor(255,255,255,13))
+        ambient.setColorAt(0.5,QColor(accent.red(),accent.green(),accent.blue(),9))
+        ambient.setColorAt(1.0,QColor(0,0,0,0))
+        painter.fillRect(self.rect(),ambient)
+        if self.mode=="bass": self._paint_bass(painter,w,h,accent)
+        elif self.mode=="liquid": self._paint_liquid(painter,w,h,accent)
+        else: self._paint_spectrum(painter,w,h,accent)
+
+    def _paint_spectrum(self,painter,w,h,accent):
+        n=len(self.bars); gap=max(3.0,w/190.0)
+        bar_w=max(2.0,(w-gap*(n+1))/n); baseline=h-12
+        for i,value in enumerate(self.bars):
+            bh=max(4.0,value*h*0.82); x=gap+i*(bar_w+gap)
+            rect=QRectF(x,baseline-bh,bar_w,bh)
+            grad=QLinearGradient(x,baseline,x+bar_w,baseline-bh)
+            grad.setColorAt(0.0,accent.darker(205))
+            grad.setColorAt(0.45,accent)
+            grad.setColorAt(1.0,accent.lighter(175))
             painter.setBrush(QBrush(grad))
-            painter.setPen(Qt.NoPen)
-            if self.mode == "mirror":
-                center = h / 2
-                painter.drawRoundedRect(QRectF(x, center - bh, bar_w, bh - 1), 2, 2)
-                painter.drawRoundedRect(QRectF(x, center + 1, bar_w, bh - 1), 2, 2)
-            else:
-                painter.drawRoundedRect(QRectF(x, h - bh - 4, bar_w, bh), 3, 3)
+            painter.setPen(QPen(QColor(255,255,255,95),0.8))
+            painter.drawRoundedRect(rect,min(4.0,bar_w/2),min(4.0,bar_w/2))
+            painter.setPen(QPen(QColor(255,255,255,105),1.0))
+            painter.drawLine(int(x+2),int(baseline-bh+2),int(x+bar_w-2),int(baseline-bh+2))
+
+    def _paint_bass(self,painter,w,h,accent):
+        bass=sum(self.bars[:7])/max(1,min(7,len(self.bars)))
+        center=QPointF(w/2,h/2); pulse=0.25+bass*0.75
+        radius_max=min(w,h)*0.47
+        for ring in range(5,0,-1):
+            radius=radius_max*(ring/5.0)*pulse
+            color=QColor(accent); color.setAlpha(18+(6-ring)*7)
+            painter.setBrush(Qt.NoBrush)
+            painter.setPen(QPen(color,1.2+(6-ring)*0.45))
+            painter.drawEllipse(center,radius,radius*0.48)
+        core=max(12.0,radius_max*0.16*pulse)
+        glow=QRadialGradient(center,core*3.2)
+        glow.setColorAt(0.0,QColor(255,255,255,215))
+        glow.setColorAt(0.22,QColor(accent.red(),accent.green(),accent.blue(),155))
+        glow.setColorAt(1.0,QColor(accent.red(),accent.green(),accent.blue(),0))
+        painter.setPen(Qt.NoPen); painter.setBrush(QBrush(glow))
+        painter.drawEllipse(center,core*3.2,core*3.2)
+        painter.setBrush(QBrush(accent.lighter(155)))
+        painter.drawEllipse(center,core*0.42,core*0.42)
+
+    def _paint_liquid(self,painter,w,h,accent):
+        n=len(self.bars)
+        for layer in range(4):
+            path=QPainterPath(); points=[]
+            for i in range(97):
+                x=w*i/96.0; idx=min(n-1,int(i*n/96.0)); energy=self.bars[idx]
+                y=h*(0.34+layer*0.115)
+                y+=math.sin(i*0.105+self._phase*(0.72+layer*0.12))*(8+energy*18)
+                y+=math.sin(i*0.043-self._phase*0.62+layer)*(5+energy*13)
+                points.append(QPointF(x,y))
+            path.moveTo(points[0])
+            for point in points[1:]:path.lineTo(point)
+            color=QColor(accent.lighter(115+layer*13)); color.setAlpha(125-layer*20)
+            painter.setBrush(Qt.NoBrush)
+            painter.setPen(QPen(color,4.8-layer*0.7,Qt.SolidLine,Qt.RoundCap,Qt.RoundJoin))
+            painter.drawPath(path)
+            painter.setPen(QPen(QColor(255,255,255,42-layer*7),1.0))
+            painter.drawPath(path)
+
+    def advance_animation(self):
+        self._phase+=0.075
+        self.update()
+
+
+class ImmersiveVisualizerWindow(QWidget):
+    """Borderless fullscreen listening experience with live mode switching."""
+    def __init__(self,accent_color="#C7D0DC",mode="spectrum",parent=None):
+        super().__init__(parent,Qt.Window|Qt.FramelessWindowHint)
+        self.setObjectName("ImmersiveVisualizerWindow")
+        self.setStyleSheet("QWidget#ImmersiveVisualizerWindow { background:#070B11; color:#F4F7FB; }")
+        self.visualizer=NeonVisualizerWidget()
+        self.visualizer.set_accent_color(accent_color)
+        self.visualizer.set_mode(mode)
+        self._timer=QTimer(self); self._timer.setInterval(33)
+        self._timer.timeout.connect(self.visualizer.advance_animation); self._timer.start()
+        root=QVBoxLayout(self); root.setContentsMargins(34,24,34,28); root.setSpacing(18)
+        top=QHBoxLayout()
+        brand=QLabel("KRAI  /  IMMERSIVE")
+        brand.setStyleSheet("font-size:13px;font-weight:800;letter-spacing:3px;color:#AEBBCB;")
+        top.addWidget(brand); top.addStretch()
+        self.mode_combo=QComboBox()
+        self.mode_combo.addItem("Spectrum","spectrum")
+        self.mode_combo.addItem("Bass Pulse","bass")
+        self.mode_combo.addItem("Liquid Waves","liquid")
+        self.mode_combo.setCurrentIndex(max(0,self.mode_combo.findData(mode)))
+        self.mode_combo.currentIndexChanged.connect(lambda:self.visualizer.set_mode(self.mode_combo.currentData()))
+        self.mode_combo.setMinimumWidth(170); top.addWidget(self.mode_combo)
+        close_btn=QPushButton("✕"); close_btn.setFixedSize(42,42)
+        close_btn.setStyleSheet("QPushButton { color:#F4F7FB;background:rgba(255,255,255,0.09);border:1px solid rgba(255,255,255,0.24);border-radius:21px;font-size:17px; } QPushButton:hover { background:rgba(255,255,255,0.2); }")
+        close_btn.clicked.connect(self.close); top.addWidget(close_btn); root.addLayout(top)
+        root.addStretch(1); self.visualizer.setMinimumHeight(260); root.addWidget(self.visualizer,2)
+        root.addStretch(1)
+        hint=QLabel("ESC  ·  ВЫХОД ИЗ ПОЛНОЭКРАННОГО РЕЖИМА")
+        hint.setAlignment(Qt.AlignCenter)
+        hint.setStyleSheet("color:rgba(210,222,238,0.48);font-size:10px;letter-spacing:2px;")
+        root.addWidget(hint); self.setFocusPolicy(Qt.StrongFocus)
+
+    def set_mode(self,mode):
+        self.visualizer.set_mode(mode)
+        idx=self.mode_combo.findData(mode)
+        if idx>=0:self.mode_combo.setCurrentIndex(idx)
+
+    def update_bars(self,values):self.visualizer.update_bars(values)
+
+    def keyPressEvent(self,event):
+        if event.key()==Qt.Key_Escape:
+            self.close(); event.accept(); return
+        super().keyPressEvent(event)
+
+    def closeEvent(self,event):
+        self._timer.stop()
+        super().closeEvent(event)
 
 
 class MediaPosterCard(QFrame):
