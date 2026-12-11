@@ -87,7 +87,7 @@ class KraiPlaybackEngine(QObject):
         self._crossfade_wait_elapsed_ms = 0
         self._crossfade_started_playing = False
         self._crossfade_timer = QTimer(self)
-        self._crossfade_timer.setInterval(40)
+        self._crossfade_timer.setInterval(20)
         self._crossfade_timer.timeout.connect(self._tick_crossfade)
 
         self._init_vlc()
@@ -289,9 +289,28 @@ class KraiPlaybackEngine(QObject):
                 try:
                     incoming_duration = int(incoming.get_length())
                     if incoming_duration > 0:
+                        # Finish the fade slightly before a very short incoming
+                        # track ends, so it cannot disappear before the handoff.
+                        safety_margin = max(20, min(100, incoming_duration // 10))
+                        usable_duration = max(1, incoming_duration - safety_margin)
                         self._crossfade_duration_ms = min(
                             self._crossfade_duration_ms,
-                            max(600, incoming_duration),
+                            usable_duration,
+                        )
+                except Exception:
+                    pass
+
+                try:
+                    outgoing_duration = int(self.player.get_length()) if self.player else 0
+                    outgoing_position = int(self.player.get_time()) if self.player else 0
+                    if outgoing_duration > 0:
+                        remaining = max(1, outgoing_duration - max(0, outgoing_position))
+                        # If the next decoder needed extra time to become ready,
+                        # compress the remaining fade to the outgoing track's
+                        # actual remaining playback time instead of leaving silence.
+                        self._crossfade_duration_ms = min(
+                            self._crossfade_duration_ms,
+                            remaining,
                         )
                 except Exception:
                     pass
