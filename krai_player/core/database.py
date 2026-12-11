@@ -229,13 +229,6 @@ class MediaDatabase:
         cur = self.conn.execute(query, params)
         return [dict(r) for r in cur.fetchall()]
 
-    def get_recent_media(self, limit: int = 12) -> list[dict]:
-        cur = self.conn.execute(
-            "SELECT * FROM media_items WHERE last_played_at > 0 ORDER BY last_played_at DESC LIMIT ?",
-            (limit,),
-        )
-        return [dict(r) for r in cur.fetchall()]
-
     def update_playback_progress(self, file_path: str, position_ms: int, duration_ms: int = 0):
         norm_path = os.path.normpath(file_path)
         # If within 5 seconds of end, reset resume position to 0

@@ -435,8 +435,8 @@ class FullscreenWindow(QWidget):
         self._exit_callback()
 
 
-class FullscreenWheelEventFilter(QAbstractNativeEventFilter):
-    """Catch wheel messages before a focused native child widget can swallow them."""
+class FullscreenInputEventFilter(QAbstractNativeEventFilter):
+    """Route global Windows input to fullscreen playback before VLC's HWND consumes it."""
 
     def __init__(self, owner):
         super().__init__()
@@ -446,10 +446,29 @@ class FullscreenWheelEventFilter(QAbstractNativeEventFilter):
         if sys.platform != "win32":
             return False, 0
         msg = _read_native_message(message)
-        if msg is None or int(msg.message) != 0x020A:  # WM_MOUSEWHEEL
+        if msg is None:
             return False, 0
 
-        window = getattr(self._owner, "_fullscreen_window", None)
+        message_id = int(msg.message)
+        video_window = getattr(self._owner, "_fullscreen_window", None)
+
+        # The VLC native child HWND can keep keyboard focus while fullscreen.
+        # Intercept Space at the application level so the focused child cannot swallow it.
+        if (
+            message_id == 0x0100  # WM_KEYDOWN
+            and int(msg.wParam) == 0x20  # VK_SPACE
+            and self._owner._is_fullscreen
+            and video_window is not None
+            and video_window.isVisible()
+        ):
+            if not (int(msg.lParam) & (1 << 30)):  # Ignore key auto-repeat.
+                self._owner.engine.toggle_play_pause()
+            return True, 0
+
+        if message_id != 0x020A:  # WM_MOUSEWHEEL
+            return False, 0
+
+        window = video_window
         if not window or not window.isVisible():
             window = getattr(self._owner, "_visualizer_fullscreen_window", None)
         if not window or not window.isVisible():
@@ -495,10 +514,10 @@ class KraiMainWindow(QMainWindow):
         self._setup_shortcuts()
         self._restore_saved_settings()
         self._refresh_repeat_icon()
-        self._native_wheel_filter = FullscreenWheelEventFilter(self)
+        self._fullscreen_input_filter = FullscreenInputEventFilter(self)
         app = QCoreApplication.instance()
         if app is not None:
-            app.installNativeEventFilter(self._native_wheel_filter)
+            app.installNativeEventFilter(self._fullscreen_input_filter)
         self.refresh_all_views()
 
         if self.db.get_setting("auto_scan_on_start", "1") == "1" and self.db.get_watched_folders():
@@ -539,11 +558,9 @@ class KraiMainWindow(QMainWindow):
 
         self.nav_buttons = {}
         for key, text in [
-            ("home", "⌂   Главная"),
             ("video", "🎬   Видео"),
             ("music", "🎵   Музыка"),
             ("playlists", "≣   Плейлисты"),
-            ("library", "❖   Медиатека"),
             ("settings", "⚙   Настройки"),
         ]:
             btn = QPushButton(text)
@@ -569,10 +586,15 @@ class KraiMainWindow(QMainWindow):
         right_col.setSpacing(14)
 
         top_bar = QHBoxLayout()
-        self.page_header_lbl = QLabel("Главная")
+        self.page_header_lbl = QLabel("Видео")
         self.page_header_lbl.setStyleSheet("font-size: 24px; font-weight: 800; color: #FFFFFF;")
         top_bar.addWidget(self.page_header_lbl)
         top_bar.addStretch()
+
+        self.scan_status_lbl = QLabel("")
+        self.scan_status_lbl.setStyleSheet("color: #AEBBC6; font-size: 10px;")
+        self.scan_status_lbl.setMaximumWidth(260)
+        top_bar.addWidget(self.scan_status_lbl)
 
         self.search_input = QLineEdit()
         self.search_input.setPlaceholderText("🔍 Поиск фильмов, треков, исполнителей...")
@@ -594,41 +616,16 @@ class KraiMainWindow(QMainWindow):
         right_col.addLayout(top_bar)
 
         self.pages = QStackedWidget()
-        self.pages.addWidget(self._build_home_page())
         self.pages.addWidget(self._build_video_page())
         self.pages.addWidget(self._build_music_page())
         self.pages.addWidget(self._build_playlists_page())
-        self.pages.addWidget(self._build_library_page())
         self.pages.addWidget(self._build_settings_page())
         right_col.addWidget(self.pages, 1)
 
         body.addLayout(right_col, 1)
         root.addLayout(body, 1)
         self._build_transport_bar(root)
-        self.switch_page("home")
-
-    def _build_home_page(self) -> QWidget:
-        page = QWidget()
-        lay = QVBoxLayout(page)
-        hero = QFrame()
-        hero.setProperty("class", "GlassPanel")
-        hl = QHBoxLayout(hero)
-        hl.addWidget(QLabel("KRAI PLAYER — Продолжите просмотр или выберите медиафайл"), 1)
-        b = QPushButton("▶ Продолжить последний")
-        b.setProperty("class", "NeonPrimary")
-        b.clicked.connect(self.play_most_recent)
-        hl.addWidget(b)
-        lay.addWidget(hero)
-
-        self.home_scroll = QScrollArea()
-        self.home_scroll.setWidgetResizable(True)
-        self.home_scroll.setStyleSheet("border: none; background: transparent;")
-        host = QWidget()
-        self.home_grid = QGridLayout(host)
-        self.home_grid.setSpacing(16)
-        self.home_scroll.setWidget(host)
-        lay.addWidget(self.home_scroll, 1)
-        return page
+        self.switch_page("video")
 
     def _build_video_page(self) -> QWidget:
         page = QWidget()
@@ -800,34 +797,6 @@ class KraiMainWindow(QMainWindow):
         self.playlist_tracks_list.itemDoubleClicked.connect(self.on_playlist_track_double_clicked)
         rl.addWidget(self.playlist_tracks_list, 1)
         lay.addWidget(right, 1)
-        return page
-
-    def _build_library_page(self) -> QWidget:
-        page = QWidget()
-        lay = QVBoxLayout(page)
-        bar = QFrame()
-        bar.setProperty("class", "GlassPanel")
-        bl = QHBoxLayout(bar)
-        b_add = QPushButton("+ Добавить папку")
-        b_add.setProperty("class", "NeonPrimary")
-        b_add.clicked.connect(self.dialog_add_folder)
-        b_scan = QPushButton("↻ Обновить библиотеку")
-        b_scan.setProperty("class", "NeonSecondary")
-        b_scan.clicked.connect(self.rescan_all_folders)
-        self.scan_status_lbl = QLabel("Медиатека готова")
-        bl.addWidget(b_add)
-        bl.addWidget(b_scan)
-        bl.addWidget(self.scan_status_lbl, 1)
-        lay.addWidget(bar)
-
-        self.library_scroll = QScrollArea()
-        self.library_scroll.setWidgetResizable(True)
-        self.library_scroll.setStyleSheet("border: none; background: transparent;")
-        lhost = QWidget()
-        self.library_grid = QGridLayout(lhost)
-        self.library_grid.setSpacing(14)
-        self.library_scroll.setWidget(lhost)
-        lay.addWidget(self.library_scroll, 1)
         return page
 
     def _build_settings_page(self) -> QWidget:
@@ -1256,10 +1225,12 @@ class KraiMainWindow(QMainWindow):
         self.engine.set_equalizer(preamp, bands)
 
     def switch_page(self, key: str):
-        mapping = {"home": 0, "video": 1, "music": 2, "playlists": 3, "library": 4, "settings": 5}
-        titles = {"home": "Главная", "video": "Видео", "music": "Музыка", "playlists": "Плейлисты", "library": "Медиатека", "settings": "Настройки"}
-        self.pages.setCurrentIndex(mapping.get(key, 0))
-        self.page_header_lbl.setText(titles.get(key, "KRAI PLAYER"))
+        mapping = {"video": 0, "music": 1, "playlists": 2, "settings": 3}
+        titles = {"video": "Видео", "music": "Музыка", "playlists": "Плейлисты", "settings": "Настройки"}
+        if key not in mapping:
+            key = "video"
+        self.pages.setCurrentIndex(mapping[key])
+        self.page_header_lbl.setText(titles[key])
         for k, btn in self.nav_buttons.items():
             btn.setProperty("active", "true" if k == key else "false")
             btn.style().unpolish(btn)
@@ -1268,9 +1239,7 @@ class KraiMainWindow(QMainWindow):
     def refresh_all_views(self):
         search = self.search_input.text()
         sort_by = self.sort_combo.currentData() or "added_at_desc"
-        self._populate_grid(self.home_grid, self.db.get_recent_media(12))
         self._populate_grid(self.video_grid, self.db.get_all_media("video", search, sort_by))
-        self._populate_grid(self.library_grid, self.db.get_all_media(None, search, sort_by))
 
         self.music_list.clear()
         for track in self.db.get_all_media("audio", search, sort_by):
@@ -1383,11 +1352,6 @@ class KraiMainWindow(QMainWindow):
             self.switch_page("music")
         self.engine.load_and_play(target_path, db_item, resume_ms=resume_ms)
         self.db.mark_played(target_path)
-
-    def play_most_recent(self):
-        rec = self.db.get_recent_media(1)
-        if rec:
-            self.play_media_item(rec[0])
 
     def play_all_music(self):
         tracks = self.db.get_all_media("audio")
@@ -1788,16 +1752,10 @@ class KraiMainWindow(QMainWindow):
             self.play_media_item(added[0], queue=added)
 
     def dialog_add_folder(self):
-        folder = QFileDialog.getExistingDirectory(self, "Выберите папку медиатеки")
+        folder = QFileDialog.getExistingDirectory(self, "Выберите папку для сканирования")
         if folder:
             self.db.add_watched_folder(folder)
             self.start_folder_scan([folder])
-
-    def rescan_all_folders(self):
-        self.db.prune_missing_files()
-        folders = self.db.get_watched_folders()
-        if folders:
-            self.start_folder_scan(folders)
 
     def start_folder_scan(self, folders: list[str]):
         if self.scanner and self.scanner.isRunning():
@@ -1883,7 +1841,7 @@ class KraiMainWindow(QMainWindow):
     def closeEvent(self, event):
         self.save_current_progress()
         app = QCoreApplication.instance()
-        if app is not None and getattr(self, "_native_wheel_filter", None):
-            app.removeNativeEventFilter(self._native_wheel_filter)
+        if app is not None and getattr(self, "_fullscreen_input_filter", None):
+            app.removeNativeEventFilter(self._fullscreen_input_filter)
         self.engine.release()
         super().closeEvent(event)
