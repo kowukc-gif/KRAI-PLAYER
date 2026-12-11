@@ -85,7 +85,7 @@ class PremiumIconButton(QPushButton):
                     QPointF(cx - scale * 0.40, cy + scale * 0.77),
                     QPointF(cx + scale * 0.68, cy),
                 ])
-        elif self.icon_name in ("repeat", "repeat-one"):
+        elif self.icon_name in ("repeat", "repeat-one", "repeat-all"):
             arc = QRectF(cx - scale * 0.84, cy - scale * 0.66, scale * 1.68, scale * 1.32)
             painter.drawArc(arc, 28 * 16, 145 * 16)
             painter.drawArc(arc, 208 * 16, 145 * 16)
@@ -106,6 +106,14 @@ class PremiumIconButton(QPushButton):
                 painter.setPen(QPen(QColor("#25313B"), max(1.0, scale * 0.08)))
                 painter.setFont(QFont("Segoe UI", max(7, int(scale * 0.62)), QFont.Bold))
                 painter.drawText(QRectF(cx - scale * 0.28, cy - scale * 0.32, scale * 0.56, scale * 0.64), Qt.AlignCenter, "1")
+            elif self.icon_name == "repeat-all":
+                badge = QRectF(cx - scale * 0.91, cy + scale * 0.52, scale * 1.82, scale * 0.70)
+                painter.setPen(QPen(QColor("#DCE7EF"), 0.8))
+                painter.setBrush(QColor("#263440"))
+                painter.drawRoundedRect(badge, 3.0, 3.0)
+                painter.setPen(QColor("#FFFFFF"))
+                painter.setFont(QFont("Segoe UI", max(5, int(scale * 0.48)), QFont.Black))
+                painter.drawText(badge, Qt.AlignCenter, "ВСЁ")
         elif self.icon_name == "shuffle":
             path = QPainterPath()
             path.moveTo(cx - scale, cy - scale * 0.62)
