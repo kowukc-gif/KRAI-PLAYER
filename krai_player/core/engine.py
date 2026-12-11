@@ -70,6 +70,7 @@ class KraiPlaybackEngine(QObject):
         self.current_media_info: dict = {}
         self.video_widget_id: int | None = None
         self._pending_seek_ms: int = 0
+        self._pending_start_paused: bool = False
         self._last_state: str = "stopped"
         self._eq_preamp: float = 0.0
         self._eq_bands: list[float] = [0.0] * 10
@@ -122,7 +123,7 @@ class KraiPlaybackEngine(QObject):
             else:
                 self.player.set_xwindow(int(win_id))
 
-    def load_and_play(self, file_path: str, media_info: dict | None = None, resume_ms: int = 0):
+    def load_and_play(self, file_path: str, media_info: dict | None = None, resume_ms: int = 0, start_paused: bool = False):
         if self.player is None or self.instance is None:
             self.error_occurred.emit("Движок воспроизведения не инициализирован.")
             return
@@ -133,6 +134,7 @@ class KraiPlaybackEngine(QObject):
         self.current_path = os.path.normpath(file_path)
         self.current_media_info = media_info or {"file_path": self.current_path, "title": Path(file_path).stem}
         self._pending_seek_ms = max(0, int(resume_ms))
+        self._pending_start_paused = bool(start_paused)
         if self.current_media_info.get("media_type") == "audio":
             self._start_audio_spectrum()
         else:
@@ -146,11 +148,13 @@ class KraiPlaybackEngine(QObject):
         self._apply_equalizer()
         res = self.player.play()
         if res == -1:
+            self._pending_start_paused = False
             self.error_occurred.emit(f"Не удалось воспроизвести файл: {os.path.basename(file_path)}")
             return
 
-        self._last_state = "playing"
-        self.state_changed.emit("playing")
+        self._last_state = "starting_paused" if start_paused else "playing"
+        if not start_paused:
+            self.state_changed.emit("playing")
         self.media_loaded.emit(self.current_media_info)
 
         # Auto-load external subtitle with same base name if exists
@@ -190,8 +194,13 @@ class KraiPlaybackEngine(QObject):
                 self._set_audio_spectrum_active(True)
                 self.state_changed.emit("playing")
 
+    def is_playing(self) -> bool:
+        """Return the engine's logical playback state, including VLC startup."""
+        return bool(self.player and self._last_state == "playing")
+
     def pause(self):
-        if self.player and self.player.is_playing():
+        if self.player and (self.player.is_playing() or self._last_state == "playing"):
+            self._pending_start_paused = False
             self.player.pause()
             self._last_state = "paused"
             self._set_audio_spectrum_active(False)
@@ -200,6 +209,7 @@ class KraiPlaybackEngine(QObject):
 
     def play(self):
         if self.player and not self.player.is_playing():
+            self._pending_start_paused = False
             self.player.play()
             self._last_state = "playing"
             self._set_audio_spectrum_active(True)
@@ -207,6 +217,7 @@ class KraiPlaybackEngine(QObject):
 
     def stop(self):
         if self.player:
+            self._pending_start_paused = False
             self.player.stop()
             self._last_state = "stopped"
             self._set_audio_spectrum_active(False)
@@ -362,11 +373,6 @@ class KraiPlaybackEngine(QObject):
 
         state = self.player.get_state()
         if state == self.vlc.State.Playing:
-            if self._last_state != "playing":
-                self._last_state = "playing"
-                self._set_audio_spectrum_active(True)
-                self.state_changed.emit("playing")
-
             dur = self.player.get_length()
             cur = self.player.get_time()
             if self._pending_seek_ms > 0 and dur > 0:
@@ -375,10 +381,27 @@ class KraiPlaybackEngine(QObject):
                 self.player.set_time(seek_to)
                 cur = seek_to
 
+            if self._pending_start_paused:
+                self._pending_start_paused = False
+                self.player.pause()
+                self._last_state = "paused"
+                self._set_audio_spectrum_active(False)
+                self.spectrum_updated.emit([0.015] * 32)
+                if dur > 0 and cur >= 0:
+                    self.position_changed.emit(cur, dur)
+                self.state_changed.emit("paused")
+                return
+
+            if self._last_state != "playing":
+                self._last_state = "playing"
+                self._set_audio_spectrum_active(True)
+                self.state_changed.emit("playing")
+
             if dur > 0 and cur >= 0:
                 self.position_changed.emit(cur, dur)
 
         elif state == self.vlc.State.Paused:
+            self._pending_start_paused = False
             if self._last_state != "paused":
                 self._last_state = "paused"
                 self._set_audio_spectrum_active(False)
