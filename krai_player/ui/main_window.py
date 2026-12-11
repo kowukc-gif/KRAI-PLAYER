@@ -129,6 +129,18 @@ class VideoSurface(QWidget):
             lambda pos: self._on_context_menu(self.mapToGlobal(pos))
         )
 
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        # Re-activate LibVLC's drawable after Qt applies the new native size.
+        if self.isVisible():
+            QTimer.singleShot(0, self._refresh_video_output)
+
+    def _refresh_video_output(self):
+        owner = self.window()
+        callback = getattr(owner, "_on_video_surface_resized", None)
+        if callback:
+            callback()
+
     def mouseDoubleClickEvent(self, event):
         if event.button() == Qt.LeftButton:
             self._on_toggle_fullscreen()
@@ -1536,6 +1548,16 @@ class KraiMainWindow(QMainWindow):
         QTimer.singleShot(0, self._sync_fullscreen_video_geometry)
         QTimer.singleShot(120, self._sync_fullscreen_video_geometry)
         self.video_surface.setFocus(Qt.OtherFocusReason)
+
+    def _on_video_surface_resized(self):
+        """Refresh LibVLC's drawable after the native video widget changes size."""
+        if not hasattr(self, "video_surface") or not self.video_surface.isVisible():
+            return
+        if not self.engine or not self.engine.player or not self.engine.current_path:
+            return
+        win_id = int(self.video_surface.winId())
+        if win_id and self.video_surface.width() > 0 and self.video_surface.height() > 0:
+            self.engine.set_video_output(win_id)
 
     def _sync_fullscreen_video_geometry(self):
         """Force Qt layouts to size the native LibVLC surface to the monitor."""
