@@ -6,7 +6,7 @@ from PySide6.QtGui import QIcon, QPixmap, QKeySequence, QShortcut, QDragEnterEve
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QFrame, QStackedWidget, QLineEdit, QComboBox, QSlider, QFileDialog,
-    QScrollArea, QGridLayout, QListWidget, QListWidgetItem, QInputDialog, QCheckBox
+    QScrollArea, QGridLayout, QListWidget, QListWidgetItem, QInputDialog, QCheckBox, QMenu
 )
 from ..core.database import MediaDatabase
 from ..core.metadata import extract_metadata, classify_file, LibraryScannerWorker
@@ -18,10 +18,18 @@ from .widgets import apply_neon_glow, format_ms, NeonVisualizerWidget, MediaPost
 class VideoSurface(QWidget):
     """Native video widget that toggles fullscreen on a double-click."""
 
-    def __init__(self, double_click_callback, parent=None):
+    def __init__(self, double_click_callback, context_menu_callback=None, parent=None):
         super().__init__(parent)
         self._double_click_callback = double_click_callback
+        self._context_menu_callback = context_menu_callback
         self.setAttribute(Qt.WA_NativeWindow, True)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.RightButton and self._context_menu_callback:
+            self._context_menu_callback(event.globalPosition().toPoint())
+            event.accept()
+            return
+        super().mousePressEvent(event)
 
     def mouseDoubleClickEvent(self, event):
         if event.button() == Qt.LeftButton:
@@ -191,7 +199,7 @@ class KraiMainWindow(QMainWindow):
     def _build_video_page(self) -> QWidget:
         page = QWidget()
         lay = QVBoxLayout(page)
-        self.video_surface = VideoSurface(self.toggle_fullscreen)
+        self.video_surface = VideoSurface(self.toggle_fullscreen, self.show_video_context_menu)
         self.video_surface.setObjectName("VideoSurface")
         self.video_surface.setMinimumHeight(340)
         self._video_page = page
@@ -651,6 +659,87 @@ class KraiMainWindow(QMainWindow):
         for tid, name in sub_tracks:
             self.sub_track_combo.addItem(name, tid)
         self.sub_track_combo.blockSignals(False)
+
+    def show_video_context_menu(self, global_pos):
+        if not self.engine.current_path:
+            return
+
+        menu = QMenu(self)
+        menu.setStyleSheet("""
+            QMenu {
+                background: #202334;
+                color: #F5F6FC;
+                border: 1px solid rgba(196,181,253,0.42);
+                border-radius: 10px;
+                padding: 7px;
+            }
+            QMenu::item { padding: 8px 28px 8px 14px; border-radius: 6px; }
+            QMenu::item:selected { background: #6550B8; color: white; }
+            QMenu::item:disabled { color: #777B8D; }
+            QMenu::separator { height: 1px; background: #41465B; margin: 5px 8px; }
+        """)
+
+        play_action = menu.addAction("Пауза / Продолжить")
+        play_action.triggered.connect(self.engine.toggle_play_pause)
+        stop_action = menu.addAction("Остановить")
+        stop_action.triggered.connect(self.engine.stop)
+        menu.addSeparator()
+
+        audio_menu = menu.addMenu("Аудиодорожка / Язык")
+        audio_count = self.audio_track_combo.count()
+        if audio_count:
+            current_audio = self.engine.get_current_audio_track()
+            for i in range(audio_count):
+                track_id = self.audio_track_combo.itemData(i)
+                label = self.audio_track_combo.itemText(i)
+                action = audio_menu.addAction(label)
+                action.setCheckable(True)
+                action.setChecked(track_id == current_audio)
+                action.triggered.connect(
+                    lambda checked=False, tid=track_id: self.engine.set_audio_track(int(tid))
+                )
+        else:
+            unavailable = audio_menu.addAction("Аудиодорожки не найдены")
+            unavailable.setEnabled(False)
+
+        subtitle_menu = menu.addMenu("Субтитры")
+        current_subtitle = self.engine.get_current_subtitle_track()
+        subtitle_off = subtitle_menu.addAction("Выключить субтитры")
+        subtitle_off.setCheckable(True)
+        subtitle_off.setChecked(current_subtitle == -1)
+        subtitle_off.triggered.connect(lambda: self.engine.set_subtitle_track(-1))
+        if self.sub_track_combo.count():
+            subtitle_menu.addSeparator()
+            for i in range(self.sub_track_combo.count()):
+                track_id = self.sub_track_combo.itemData(i)
+                label = self.sub_track_combo.itemText(i)
+                action = subtitle_menu.addAction(label)
+                action.setCheckable(True)
+                action.setChecked(track_id == current_subtitle)
+                action.triggered.connect(
+                    lambda checked=False, tid=track_id: self.engine.set_subtitle_track(int(tid))
+                )
+        subtitle_menu.addSeparator()
+        load_subtitle = subtitle_menu.addAction("Загрузить файл SRT / ASS…")
+        load_subtitle.triggered.connect(self.dialog_load_subtitle)
+
+        menu.addSeparator()
+        seek_back = menu.addAction("Назад на 10 секунд")
+        seek_back.triggered.connect(lambda: self.engine.seek_relative_ms(-10000))
+        seek_forward = menu.addAction("Вперёд на 10 секунд")
+        seek_forward.triggered.connect(lambda: self.engine.seek_relative_ms(10000))
+
+        speed_menu = menu.addMenu("Скорость воспроизведения")
+        for rate in (0.5, 0.75, 1.0, 1.25, 1.5, 2.0):
+            action = speed_menu.addAction(f"{rate:g}x")
+            action.setCheckable(True)
+            action.setChecked(abs(self.engine.get_rate() - rate) < 0.01)
+            action.triggered.connect(lambda checked=False, value=rate: self.engine.set_rate(value))
+
+        menu.addSeparator()
+        fullscreen = menu.addAction("Выйти из полного экрана" if self._is_fullscreen else "На весь экран")
+        fullscreen.triggered.connect(self.toggle_fullscreen)
+        menu.exec(global_pos)
 
     def dialog_load_subtitle(self):
         path, _ = QFileDialog.getOpenFileName(self, "Субтитры", "", "Субтитры (*.srt *.ass *.ssa *.sub *.vtt)")
