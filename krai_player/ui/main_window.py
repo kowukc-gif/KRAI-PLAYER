@@ -341,6 +341,21 @@ class KraiMainWindow(QMainWindow):
         picture_row = QHBoxLayout(picture)
         picture_row.setContentsMargins(10, 6, 10, 6)
 
+        picture_row.addWidget(QLabel("Фрагмент A–B:"))
+        mark_a_btn = QPushButton("A · Начало")
+        mark_a_btn.setProperty("class", "NeonSecondary")
+        mark_a_btn.clicked.connect(self.mark_ab_loop_start)
+        picture_row.addWidget(mark_a_btn)
+        mark_b_btn = QPushButton("B · Конец")
+        mark_b_btn.setProperty("class", "NeonSecondary")
+        mark_b_btn.clicked.connect(self.mark_ab_loop_end)
+        picture_row.addWidget(mark_b_btn)
+        clear_ab_btn = QPushButton("Сброс A–B")
+        clear_ab_btn.setProperty("class", "NeonSecondary")
+        clear_ab_btn.clicked.connect(self.clear_ab_loop)
+        picture_row.addWidget(clear_ab_btn)
+
+        picture_row.addSpacing(8)
         picture_row.addWidget(QLabel("Кадр:"))
         frame_btn = QPushButton("Следующий кадр")
         frame_btn.setProperty("class", "NeonSecondary")
@@ -1034,6 +1049,20 @@ class KraiMainWindow(QMainWindow):
         path, _ = QFileDialog.getOpenFileName(self, "Субтитры", "", "Субтитры (*.srt *.ass *.ssa *.sub *.vtt)")
         if path and self.engine.add_subtitle_file(path):
             NeonToast(self, f"Субтитры подключены: {os.path.basename(path)}")
+
+    def mark_ab_loop_start(self):
+        start_ms = self.engine.set_ab_loop_start()
+        NeonToast(self, f"Начало фрагмента A: {format_ms(start_ms)}")
+
+    def mark_ab_loop_end(self):
+        if self.engine.set_ab_loop_end():
+            NeonToast(self, f"Повтор фрагмента A–B включён · {format_ms(self.engine._ab_loop_start_ms)} — {format_ms(self.engine._ab_loop_end_ms)}")
+        else:
+            NeonToast(self, "Сначала отметьте A, затем B правее по времени", is_error=True)
+
+    def clear_ab_loop(self):
+        self.engine.clear_ab_loop()
+        NeonToast(self, "Повтор фрагмента A–B отключён")
 
     def save_video_snapshot(self):
         if not self.engine.current_path:
