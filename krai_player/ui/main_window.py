@@ -1,6 +1,7 @@
 import os
 import json
 import random
+import re
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QIcon, QPixmap, QKeySequence, QShortcut, QDragEnterEvent, QDropEvent
 from PySide6.QtWidgets import (
@@ -388,12 +389,15 @@ class KraiMainWindow(QMainWindow):
         sc_row = QHBoxLayout()
         sc_row.addWidget(QLabel("Масштабирование интерфейса:"))
         self.scale_combo = QComboBox()
-        for label, val in [("100%", "1.0"), ("115%", "1.15"), ("130%", "1.30")]:
-            self.scale_combo.addItem(label, val)
-        idx = self.scale_combo.findData(self.db.get_setting("ui_scale", "1.0"))
-        if idx >= 0:
-            self.scale_combo.setCurrentIndex(idx)
-        self.scale_combo.currentIndexChanged.connect(lambda: self.db.set_setting("ui_scale", self.scale_combo.currentData()))
+        self.scale_combo.setToolTip("Масштаб интерфейса от 10% до 130%")
+        for percent in range(10, 131, 5):
+            self.scale_combo.addItem(f"{percent}%", f"{percent / 100:.2f}")
+        saved_scale = self.db.get_setting("ui_scale", "1.00")
+        idx = self.scale_combo.findData(saved_scale)
+        if idx < 0:
+            idx = self.scale_combo.findData("1.00")
+        self.scale_combo.setCurrentIndex(max(0, idx))
+        self.scale_combo.currentIndexChanged.connect(self.apply_ui_scale)
         sc_row.addWidget(self.scale_combo)
         sc_row.addStretch()
         pl.addLayout(sc_row)
@@ -499,7 +503,29 @@ class KraiMainWindow(QMainWindow):
         QShortcut(QKeySequence("F"), self, activated=self.toggle_fullscreen)
         QShortcut(QKeySequence(Qt.Key_Escape), self, activated=self.exit_fullscreen)
 
+    def apply_ui_scale(self, *_):
+        """Apply and persist the selected interface scale."""
+        try:
+            scale = float(self.scale_combo.currentData() or "1.00")
+        except (TypeError, ValueError):
+            scale = 1.0
+        scale = max(0.10, min(1.30, scale))
+        self.db.set_setting("ui_scale", f"{scale:.2f}")
+        # Scale the dimensions and typography in the app theme, not just the
+        # combo-box label. Rebuild from the original QSS to avoid cumulative scaling.
+        scaled_qss = re.sub(
+            r"(?<![\\w.])(\\d+(?:\\.\\d+)?)px",
+            lambda match: f"{float(match.group(1)) * scale:.2f}px",
+            BLACK_NEON_QSS,
+        )
+        self.setStyleSheet(scaled_qss)
+
     def _restore_saved_settings(self):
+        saved_scale = self.db.get_setting("ui_scale", "1.00")
+        scale_index = self.scale_combo.findData(saved_scale)
+        if scale_index >= 0:
+            self.scale_combo.setCurrentIndex(scale_index)
+        self.apply_ui_scale()
         vol = int(self.db.get_setting("volume", "80"))
         self.vol_slider.setValue(vol)
         self.engine.set_volume(vol)
