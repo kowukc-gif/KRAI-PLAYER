@@ -650,12 +650,22 @@ class KraiMainWindow(QMainWindow):
         self.video_meta_lbl = QLabel("Видео не выбрано")
         tl.addWidget(self.video_meta_lbl, 1)
         self.audio_track_combo = QComboBox()
-        self.audio_track_combo.currentIndexChanged.connect(lambda: self.engine.set_audio_track(int(self.audio_track_combo.currentData() or -1)))
+        self.audio_track_combo.currentIndexChanged.connect(
+            lambda: self.engine.set_audio_track(
+                -1 if self.audio_track_combo.currentData() is None
+                else int(self.audio_track_combo.currentData())
+            )
+        )
         tl.addWidget(QLabel("Аудио:"))
         tl.addWidget(self.audio_track_combo)
 
         self.sub_track_combo = QComboBox()
-        self.sub_track_combo.currentIndexChanged.connect(lambda: self.engine.set_subtitle_track(int(self.sub_track_combo.currentData() or -1)))
+        self.sub_track_combo.currentIndexChanged.connect(
+            lambda: self.engine.set_subtitle_track(
+                -1 if self.sub_track_combo.currentData() is None
+                else int(self.sub_track_combo.currentData())
+            )
+        )
         tl.addWidget(QLabel("Субтитры:"))
         tl.addWidget(self.sub_track_combo)
 
@@ -1171,14 +1181,16 @@ class KraiMainWindow(QMainWindow):
         self.fullscreen_title_lbl.setObjectName("FullscreenMediaTitle")
         header.addWidget(self.fullscreen_title_lbl, 1)
 
-        more_btn = QPushButton("⋯")
-        more_btn.setProperty("class", "NeonSecondary")
+        more_btn = PremiumIconButton("more")
+        more_btn.setProperty("class", "TransportBtn")
+        more_btn.setFixedSize(44, 42)
         more_btn.setToolTip("Настройки видео, аудиодорожки и субтитры")
         more_btn.clicked.connect(lambda: self.show_video_context_menu(QCursor.pos()))
         header.addWidget(more_btn)
 
-        exit_btn = QPushButton("⛶")
-        exit_btn.setProperty("class", "NeonSecondary")
+        exit_btn = PremiumIconButton("fullscreen-exit")
+        exit_btn.setProperty("class", "TransportBtn")
+        exit_btn.setFixedSize(44, 42)
         exit_btn.setToolTip("Выйти из полноэкранного режима (Esc)")
         exit_btn.clicked.connect(self.exit_fullscreen)
         header.addWidget(exit_btn)
