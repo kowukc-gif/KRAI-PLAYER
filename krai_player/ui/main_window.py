@@ -1884,7 +1884,38 @@ class KraiMainWindow(QMainWindow):
                 self.start_folder_scan([p])
         self.refresh_all_views()
         if added:
-            self.play_media_item(added[0], queue=added)
+            target = added[0]
+            current_path = getattr(self.engine, "current_path", None)
+            target_path = os.path.normcase(os.path.abspath(target["file_path"]))
+            active_path = os.path.normcase(os.path.abspath(current_path)) if current_path else None
+            if active_path and active_path != target_path:
+                choice = QMessageBox(self)
+                choice.setWindowTitle("Открыть другое видео")
+                choice.setText(f"Уже воспроизводится:\\n{os.path.basename(current_path)}")
+                choice.setInformativeText(
+                    f"Что сделать с файлом «{os.path.basename(target['file_path'])}»?"
+                )
+                replace_button = choice.addButton("Заменить текущее", QMessageBox.AcceptRole)
+                new_button = choice.addButton("Открыть отдельно", QMessageBox.ActionRole)
+                choice.addButton("Отмена", QMessageBox.RejectRole)
+                choice.setDefaultButton(replace_button)
+                choice.exec()
+                clicked = choice.clickedButton()
+                if clicked is replace_button:
+                    self.play_media_item(target, queue=added)
+                elif clicked is new_button:
+                    import subprocess
+                    import sys
+                    if getattr(sys, "frozen", False):
+                        command = [sys.executable, "--new-instance", target["file_path"]]
+                    else:
+                        command = [sys.executable, sys.argv[0], "--new-instance", target["file_path"]]
+                    try:
+                        subprocess.Popen(command, close_fds=True)
+                    except Exception as exc:
+                        QMessageBox.warning(self, "Не удалось открыть отдельно", str(exc))
+            else:
+                self.play_media_item(target, queue=added)
 
     def dialog_add_folder(self):
         folder = QFileDialog.getExistingDirectory(self, "Выберите папку для сканирования")
