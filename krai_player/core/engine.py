@@ -474,12 +474,12 @@ class KraiPlaybackEngine(QObject):
                 self._audio_capture = AudioLoopbackWorker(self)
                 self._audio_capture.spectrum_ready.connect(self.spectrum_updated)
                 self._audio_capture.capture_error.connect(self.error_occurred)
+                self._audio_capture.finished.connect(self._audio_capture.deleteLater)
                 self._audio_capture.start()
             return
 
         if self._audio_capture is not None:
             self._audio_capture.requestInterruption()
-            self._audio_capture.wait(350)
             self._audio_capture = None
         self.spectrum_updated.emit([0.015] * 32)
 
@@ -487,7 +487,7 @@ class KraiPlaybackEngine(QObject):
         self.poll_timer.stop()
         if self._audio_capture is not None:
             self._audio_capture.requestInterruption()
-            self._audio_capture.wait(1000)
+            self._audio_capture.wait()
             self._audio_capture = None
         if self.player:
             self.player.stop()
