@@ -470,7 +470,7 @@ class KraiPlaybackEngine(QObject):
     def _emit_visualizer_frame(self, active: bool):
         """Use actual Windows output samples; never synthesize spectrum values."""
         if active and not self.is_muted() and self.get_volume() > 0:
-            if self._audio_capture is None or not self._audio_capture.isRunning():
+            if self._audio_capture is None:
                 self._audio_capture = AudioLoopbackWorker(self)
                 self._audio_capture.spectrum_ready.connect(self.spectrum_updated)
                 self._audio_capture.capture_error.connect(self.error_occurred)
