@@ -54,6 +54,12 @@ def _wheel_notches(delta):
     return int(int(delta) / 120)
 
 
+def _natural_sort_key(value: str):
+    """Sort episode names naturally (S01E2 before S01E10)."""
+    parts = re.split(r"(\d+)", str(value).casefold())
+    return tuple((0, int(part)) if part.isdigit() else (1, part) for part in parts)
+
+
 class VideoSurface(QWidget):
     """Native video widget that toggles fullscreen on a double-click."""
 
@@ -491,6 +497,9 @@ class KraiMainWindow(QMainWindow):
         self.scanner: LibraryScannerWorker | None = None
         self.play_queue: list[dict] = []
         self._music_playlist_items: list[dict] | None = None
+        self._video_playlist_items: list[dict] = []
+        self._pending_folder_scans: list[tuple[list[str], str | None]] = []
+        self._active_video_queue_folder: str | None = None
         self.queue_index: int = -1
         self.shuffle_enabled = self.db.get_setting("shuffle", "0") == "1"
         self.repeat_mode = self.db.get_setting("repeat_mode", "off")
@@ -771,13 +780,26 @@ class KraiMainWindow(QMainWindow):
         tl.addWidget(fs_btn)
         lay.addWidget(tools)
 
-        # Keep the video library as a compact, plain list instead of poster cards.
+        # Keep the library and the current series queue separate: clearing the
+        # queue must never remove media from the library or from disk.
+        lists_row = QHBoxLayout()
+        lists_row.setSpacing(10)
+
+        library_panel = QFrame()
+        library_panel.setProperty("class", "GlassPanel")
+        library_layout = QVBoxLayout(library_panel)
+        library_layout.setContentsMargins(10, 8, 10, 10)
+        library_layout.setSpacing(6)
+        library_title = QLabel("МЕДИАТЕКА ВИДЕО")
+        library_title.setStyleSheet("color: #C7D2DC; font-size: 10px; font-weight: 800; letter-spacing: 1px;")
+        library_layout.addWidget(library_title)
+
         self.video_list = QListWidget()
         self.video_list.setObjectName("VideoLibraryList")
         self.video_list.setAlternatingRowColors(True)
         self.video_list.setSelectionMode(QListWidget.SingleSelection)
-        self.video_list.setStyleSheet("""
-            QListWidget#VideoLibraryList {
+        video_list_style = """
+            QListWidget {
                 background: rgba(13, 19, 25, 150);
                 border: 1px solid rgba(210, 223, 234, 0.18);
                 border-radius: 10px;
@@ -785,26 +807,60 @@ class KraiMainWindow(QMainWindow):
                 padding: 6px;
                 outline: none;
             }
-            QListWidget#VideoLibraryList::item {
-                min-height: 42px;
-                padding: 7px 12px;
+            QListWidget::item {
+                min-height: 34px;
+                padding: 6px 10px;
                 border-bottom: 1px solid rgba(210, 223, 234, 0.08);
             }
-            QListWidget#VideoLibraryList::item:alternate {
-                background: rgba(255, 255, 255, 0.025);
-            }
-            QListWidget#VideoLibraryList::item:selected {
+            QListWidget::item:alternate { background: rgba(255, 255, 255, 0.025); }
+            QListWidget::item:selected {
                 background: rgba(164, 184, 199, 0.22);
                 color: #FFFFFF;
                 border: 1px solid rgba(220, 232, 241, 0.30);
                 border-radius: 6px;
             }
-            QListWidget#VideoLibraryList::item:hover {
-                background: rgba(190, 207, 220, 0.10);
-            }
-        """)
+            QListWidget::item:hover { background: rgba(190, 207, 220, 0.10); }
+        """
+        self.video_list.setStyleSheet(video_list_style)
         self.video_list.itemDoubleClicked.connect(self._play_video_list_item)
-        lay.addWidget(self.video_list, 2)
+        library_layout.addWidget(self.video_list, 1)
+        lists_row.addWidget(library_panel, 1)
+
+        queue_panel = QFrame()
+        queue_panel.setProperty("class", "GlassPanel")
+        queue_layout = QVBoxLayout(queue_panel)
+        queue_layout.setContentsMargins(10, 8, 10, 10)
+        queue_layout.setSpacing(6)
+        queue_actions = QHBoxLayout()
+        queue_title = QLabel("ОЧЕРЕДЬ ПРОСМОТРА")
+        queue_title.setStyleSheet("color: #C7D2DC; font-size: 10px; font-weight: 800; letter-spacing: 1px;")
+        queue_actions.addWidget(queue_title)
+        queue_actions.addStretch()
+        add_video_folder_btn = QPushButton("＋ Папка сериала")
+        add_video_folder_btn.setProperty("class", "NeonPrimary")
+        add_video_folder_btn.setToolTip("Добавить все видео из папки и подпапок в очередь по порядку серий")
+        add_video_folder_btn.clicked.connect(self.dialog_add_video_folder_to_queue)
+        clear_video_queue_btn = QPushButton("Очистить")
+        clear_video_queue_btn.setProperty("class", "GlassButton")
+        clear_video_queue_btn.setToolTip("Очистить очередь просмотра, не удаляя файлы и медиатеку")
+        clear_video_queue_btn.clicked.connect(self.clear_video_playlist)
+        play_all_video_btn = QPushButton("▶ Играть всё")
+        play_all_video_btn.setProperty("class", "GlassButton")
+        play_all_video_btn.clicked.connect(self.play_all_video_playlist)
+        queue_actions.addWidget(add_video_folder_btn)
+        queue_actions.addWidget(clear_video_queue_btn)
+        queue_actions.addWidget(play_all_video_btn)
+        queue_layout.addLayout(queue_actions)
+
+        self.video_queue_list = QListWidget()
+        self.video_queue_list.setObjectName("VideoQueueList")
+        self.video_queue_list.setAlternatingRowColors(True)
+        self.video_queue_list.setSelectionMode(QListWidget.SingleSelection)
+        self.video_queue_list.setStyleSheet(video_list_style)
+        self.video_queue_list.itemDoubleClicked.connect(self._play_video_queue_item)
+        queue_layout.addWidget(self.video_queue_list, 1)
+        lists_row.addWidget(queue_panel, 1)
+        lay.addLayout(lists_row, 2)
         return page
 
     def _build_music_page(self) -> QWidget:
@@ -1697,6 +1753,7 @@ class KraiMainWindow(QMainWindow):
         search = self.search_input.text()
         sort_by = self.sort_combo.currentData() or "added_at_desc"
         self._populate_video_list(self.db.get_all_media("video", search, sort_by))
+        self._populate_video_queue_list()
 
         self.music_list.clear()
         source_tracks = (
@@ -1765,6 +1822,36 @@ class KraiMainWindow(QMainWindow):
         item = row.data(Qt.UserRole)
         if item:
             self.play_media_item(item)
+
+    def _populate_video_queue_list(self):
+        self.video_queue_list.clear()
+        for index, item in enumerate(self._video_playlist_items, start=1):
+            title = item.get("title") or os.path.splitext(os.path.basename(item.get("file_path", "")))[0]
+            duration = format_ms(int(item.get("duration_ms", 0) or 0))
+            row = QListWidgetItem(f"{index:02d}.   {title}    ·    {duration}")
+            row.setData(Qt.UserRole, item)
+            row.setToolTip(item.get("file_path", ""))
+            self.video_queue_list.addItem(row)
+
+    def _play_video_queue_item(self, row: QListWidgetItem):
+        item = row.data(Qt.UserRole)
+        if item:
+            self.play_media_item(item, queue=list(self._video_playlist_items))
+
+    def play_all_video_playlist(self):
+        if not self._video_playlist_items:
+            NeonToast(self, "Сначала добавьте папку с видео", is_error=True)
+            return
+        items = list(self._video_playlist_items)
+        self.play_media_item(items[0], queue=items, prompt_resume=False)
+
+    def clear_video_playlist(self):
+        self._video_playlist_items.clear()
+        if (self.engine.current_media_info or {}).get("media_type") == "video":
+            self.play_queue = []
+            self.queue_index = -1
+        self._populate_video_queue_list()
+        NeonToast(self, "Очередь просмотра очищена — файлы не удалены")
 
     def save_current_progress(self):
         """Persist the active item's last position before a switch, pause or exit."""
@@ -1937,7 +2024,9 @@ class KraiMainWindow(QMainWindow):
     def play_next(self):
         if not self.play_queue:
             return
-        if self.shuffle_enabled and len(self.play_queue) > 1:
+        current_type = (self.engine.current_media_info or {}).get("media_type")
+        # Video folders are ordered episode queues; keep their natural episode order.
+        if self.shuffle_enabled and len(self.play_queue) > 1 and current_type != "video":
             candidates = [i for i in range(len(self.play_queue)) if i != self.queue_index]
             self.queue_index = random.choice(candidates)
         else:
@@ -2428,14 +2517,69 @@ class KraiMainWindow(QMainWindow):
             self.db.add_watched_folder(folder)
             self.start_folder_scan([folder])
 
-    def start_folder_scan(self, folders: list[str]):
-        if self.scanner and self.scanner.isRunning():
+    def dialog_add_video_folder_to_queue(self):
+        folder = QFileDialog.getExistingDirectory(self, "Выберите папку с сериалом или видео")
+        if not folder:
             return
+        self.db.add_watched_folder(folder)
+        self.start_folder_scan([folder], video_queue_folder=folder)
+
+    def _append_video_folder_to_queue(self, folder: str):
+        video_paths = []
+        for root, dirs, filenames in os.walk(folder):
+            dirs.sort(key=_natural_sort_key)
+            for filename in filenames:
+                full_path = os.path.join(root, filename)
+                if classify_file(full_path) == "video":
+                    video_paths.append(full_path)
+        video_paths.sort(key=lambda path: _natural_sort_key(os.path.relpath(path, folder)))
+
+        known = {
+            os.path.normcase(os.path.abspath(item.get("file_path", "")))
+            for item in self._video_playlist_items
+        }
+        added_count = 0
+        for path in video_paths:
+            item = self.db.get_media_by_path(path)
+            if item is None:
+                meta = extract_metadata(path)
+                self.db.upsert_media(meta)
+                item = self.db.get_media_by_path(path) or meta
+            key = os.path.normcase(os.path.abspath(item.get("file_path", path)))
+            if key not in known:
+                self._video_playlist_items.append(item)
+                known.add(key)
+                added_count += 1
+        self._populate_video_queue_list()
+        if added_count:
+            NeonToast(self, f"В очередь добавлено видео: {added_count}")
+        else:
+            NeonToast(self, "В этой папке нет новых видео для очереди")
+
+    def start_folder_scan(self, folders: list[str], video_queue_folder: str | None = None):
+        if self.scanner and self.scanner.isRunning():
+            self._pending_folder_scans.append((list(folders), video_queue_folder))
+            return
+        self._active_video_queue_folder = video_queue_folder
         self.scanner = LibraryScannerWorker(folders, self)
         self.scanner.item_scanned.connect(self.db.upsert_media)
         self.scanner.progress.connect(lambda pct, fn: self.scan_status_lbl.setText(f"Сканирование {pct}%: {fn}"))
-        self.scanner.finished_scan.connect(lambda cnt: (self.scan_status_lbl.setText(f"Готово: {cnt} файлов"), self.refresh_all_views()))
+        self.scanner.finished_scan.connect(self._on_folder_scan_finished)
         self.scanner.start()
+
+    def _on_folder_scan_finished(self, count: int):
+        self.scan_status_lbl.setText(f"Готово: {count} файлов")
+        folder = self._active_video_queue_folder
+        self._active_video_queue_folder = None
+        if folder:
+            self._append_video_folder_to_queue(folder)
+        self.refresh_all_views()
+        if self._pending_folder_scans:
+            folders, queue_folder = self._pending_folder_scans.pop(0)
+            QTimer.singleShot(
+                0,
+                lambda paths=folders, queue_path=queue_folder: self.start_folder_scan(paths, queue_path),
+            )
 
     def dialog_create_playlist(self):
         name, ok = QInputDialog.getText(self, "Новый плейлист", "Название:")
