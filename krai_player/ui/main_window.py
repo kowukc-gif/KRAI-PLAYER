@@ -3,7 +3,7 @@ import json
 import random
 import ctypes
 import sys
-from PySide6.QtCore import Qt, QTimer, QAbstractNativeEventFilter
+from PySide6.QtCore import Qt, QSize, QTimer, QAbstractNativeEventFilter
 from PySide6.QtGui import (
     QCursor, QIcon, QPixmap, QKeySequence, QShortcut, QDragEnterEvent, QDropEvent,
     QPainter, QPainterPath, QColor, QPen, QLinearGradient
