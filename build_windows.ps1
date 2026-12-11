@@ -181,7 +181,7 @@ Write-Host "VLC runtime successfully copied into application." -ForegroundColor 
     if ($smokeProcess.HasExited) {
         throw "Frozen KRAI_PLAYER.exe exited during the startup smoke test (code $($smokeProcess.ExitCode))."
     }
-    Stop-Process -Id $smokeProcess.Id -Force
+    Stop-Process -Id $smokeProcess.Id -Force -ErrorAction SilentlyContinue
     Write-Host "Frozen application startup smoke test passed." -ForegroundColor Green
 
     Write-Host "`n[7/7] Preparing Inno Setup and compiling the offline installer..." -ForegroundColor Yellow
