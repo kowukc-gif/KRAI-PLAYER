@@ -248,10 +248,15 @@ class MediaPosterCard(QFrame):
         self.cover_lbl.setFixedSize(193, 185)
         self.cover_lbl.setAlignment(Qt.AlignCenter)
         self._load_poster()
+        # Clicking the artwork or its title should play the represented item.
+        self.cover_lbl.setCursor(Qt.PointingHandCursor)
+        self.cover_lbl.mousePressEvent = self._on_cover_clicked
         layout.addWidget(self.cover_lbl)
 
         title_lbl = QLabel(item.get("title", "Без названия"))
         title_lbl.setStyleSheet("font-weight: 700; font-size: 13px; color: #FFFFFF; border: none;")
+        title_lbl.setCursor(Qt.PointingHandCursor)
+        title_lbl.mousePressEvent = self._on_cover_clicked
         layout.addWidget(title_lbl)
 
         sub_text = item.get("resolution") if item.get("media_type") == "video" else item.get("artist", "")
@@ -282,6 +287,13 @@ class MediaPosterCard(QFrame):
         cov_btn.clicked.connect(lambda: self.change_cover_requested.emit(self.item))
         btn_row.addWidget(cov_btn)
         layout.addLayout(btn_row)
+
+    def _on_cover_clicked(self, event):
+        if event.button() == Qt.LeftButton:
+            self.play_requested.emit(self.item)
+            event.accept()
+            return
+        event.ignore()
 
     def toggle_favorite(self):
         is_favorite = not bool(self.item.get("is_favorite", 0))
