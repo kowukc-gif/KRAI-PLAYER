@@ -266,6 +266,8 @@ class KraiMainWindow(QMainWindow):
         self.setStyleSheet(get_theme_stylesheet(saved_theme))
 
         self._build_ui()
+        self._capture_interface_metrics()
+        self._apply_interface_scale(self.scale_slider.value() / 100.0)
         # A separate native top-level surface is used for fullscreen video.
         # This lets LibVLC render across the entire monitor without leaving the
         # embedded video widget visible in the main window.
@@ -791,15 +793,22 @@ class KraiMainWindow(QMainWindow):
         pl.addLayout(theme_row)
 
         sc_row = QHBoxLayout()
-        sc_row.addWidget(QLabel("Масштабирование интерфейса:"))
-        self.scale_combo = QComboBox()
-        for label, val in [("100%", "1.0"), ("115%", "1.15"), ("130%", "1.30")]:
-            self.scale_combo.addItem(label, val)
-        idx = self.scale_combo.findData(self.db.get_setting("ui_scale", "1.0"))
-        if idx >= 0:
-            self.scale_combo.setCurrentIndex(idx)
-        self.scale_combo.currentIndexChanged.connect(lambda: self.db.set_setting("ui_scale", self.scale_combo.currentData()))
-        sc_row.addWidget(self.scale_combo)
+        sc_row.addWidget(QLabel("Масштаб интерфейса:"))
+        self.scale_slider = QSlider(Qt.Horizontal)
+        self.scale_slider.setRange(10, 130)
+        self.scale_slider.setSingleStep(1)
+        self.scale_slider.setPageStep(5)
+        self.scale_slider.setFixedWidth(260)
+        saved_scale = self.db.get_setting("ui_scale", "100")
+        try:
+            saved_scale_value = int(round(float(saved_scale) * 100)) if float(saved_scale) <= 2 else int(float(saved_scale))
+        except (TypeError, ValueError):
+            saved_scale_value = 100
+        self.scale_slider.setValue(max(10, min(130, saved_scale_value)))
+        self.scale_value_label = QLabel(f"{self.scale_slider.value()}%")
+        self.scale_slider.valueChanged.connect(self.on_interface_scale_changed)
+        sc_row.addWidget(self.scale_slider)
+        sc_row.addWidget(self.scale_value_label)
         sc_row.addStretch()
         pl.addLayout(sc_row)
 
@@ -1100,6 +1109,80 @@ class KraiMainWindow(QMainWindow):
             self.play_media_item(track, queue=ordered)
         elif chosen == add_action:
             self.dialog_add_item_to_playlist(track)
+
+    def _capture_interface_metrics(self):
+        """Keep pristine widget/layout metrics so zoom never compounds rounding."""
+        self._interface_widget_metrics = []
+        self._interface_layout_metrics = []
+        root = self.centralWidget()
+        if root is None:
+            return
+
+        def visit_layout(layout):
+            margins = layout.contentsMargins()
+            self._interface_layout_metrics.append((
+                layout, margins.left(), margins.top(), margins.right(),
+                margins.bottom(), layout.spacing()
+            ))
+            for index in range(layout.count()):
+                item = layout.itemAt(index)
+                if item.layout() is not None:
+                    visit_layout(item.layout())
+                elif item.widget() is not None:
+                    visit_widget(item.widget())
+
+        def visit_widget(widget):
+            font = widget.font()
+            self._interface_widget_metrics.append((
+                widget, font, widget.minimumWidth(), widget.minimumHeight(),
+                widget.maximumWidth(), widget.maximumHeight()
+            ))
+            child_layout = widget.layout()
+            if child_layout is not None:
+                visit_layout(child_layout)
+            for child in widget.findChildren(QWidget, options=Qt.FindDirectChildrenOnly):
+                if child is not None:
+                    visit_widget(child)
+
+        visit_widget(root)
+
+    def _apply_interface_scale(self, factor: float):
+        """Scale fonts, fixed widget dimensions and layout spacing immediately."""
+        factor = max(0.10, min(1.30, float(factor)))
+        for widget, base_font, min_w, min_h, max_w, max_h in getattr(self, "_interface_widget_metrics", []):
+            if not widget:
+                continue
+            font = base_font
+            if font.pointSizeF() > 0:
+                font.setPointSizeF(max(1.0, base_font.pointSizeF() * factor))
+            elif font.pixelSize() > 0:
+                font.setPixelSize(max(1, round(base_font.pixelSize() * factor)))
+            widget.setFont(font)
+            scaled_min_w = max(0, round(min_w * factor)) if min_w > 0 else 0
+            scaled_min_h = max(0, round(min_h * factor)) if min_h > 0 else 0
+            scaled_max_w = min(16777215, round(max_w * factor)) if max_w < 16777215 else 16777215
+            scaled_max_h = min(16777215, round(max_h * factor)) if max_h < 16777215 else 16777215
+            widget.setMinimumSize(scaled_min_w, scaled_min_h)
+            widget.setMaximumSize(max(scaled_min_w, scaled_max_w), max(scaled_min_h, scaled_max_h))
+
+        for layout, left, top, right, bottom, spacing in getattr(self, "_interface_layout_metrics", []):
+            if not layout:
+                continue
+            layout.setContentsMargins(
+                round(left * factor), round(top * factor),
+                round(right * factor), round(bottom * factor)
+            )
+            if spacing >= 0:
+                layout.setSpacing(round(spacing * factor))
+
+        self.centralWidget().updateGeometry()
+        self.centralWidget().update()
+
+    def on_interface_scale_changed(self, value: int):
+        value = max(10, min(130, int(value)))
+        self.scale_value_label.setText(f"{value}%")
+        self.db.set_setting("ui_scale", str(value))
+        self._apply_interface_scale(value / 100.0)
 
     def on_theme_changed(self, _index: int = -1):
         theme_name = normalize_theme_name(self.theme_combo.currentData())
