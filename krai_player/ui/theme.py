@@ -272,7 +272,7 @@ def build_theme_qss(palette_key="silver", gradient_key="diagonal"):
         gradient_key, _GRADIENT_DIRECTIONS["diagonal"]
     )
     qss = re.sub(
-        r"qlineargradient\(x1:[^,]+,\s*y1:[^,]+,\s*x2:[^,]+,\s*y2:[^)]+\)",
+        r"qlineargradient\(x1:[^,]+,\s*y1:[^,]+,\s*x2:[^,]+,\s*y2:[^,]+",
         f"qlineargradient(x1:{x1}, y1:{y1}, x2:{x2}, y2:{y2})",
         qss,
     )
