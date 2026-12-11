@@ -24,18 +24,27 @@ class WinampMiniPlayer(QWidget):
         self.setWindowTitle("KRAI PLAYER — Mini")
         self.setFixedSize(390, 142)
         self.setStyleSheet("""
-            QWidget { background: #111A26; color: #F4F7FB; }
-            QLabel { color: #F4F7FB; }
+            QWidget {
+                background: qlineargradient(x1:0,y1:0,x2:1,y2:1,
+                    stop:0 rgba(112,124,139,238), stop:0.14 rgba(52,62,76,238),
+                    stop:0.58 rgba(27,35,46,246), stop:1 rgba(13,18,26,250));
+                color: #F5F7FA;
+                border: 1px solid rgba(235,242,250,0.24);
+                border-top: 1px solid rgba(255,255,255,0.42);
+                border-radius: 15px;
+            }
+            QLabel { color: #F5F7FA; border: none; background: transparent; }
             QPushButton {
-                background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #596779,stop:1 #263343);
-                color: #FFFFFF; border: 1px solid rgba(225,235,247,0.30);
-                border-top: 1px solid rgba(255,255,255,0.48);
+                background: qlineargradient(x1:0,y1:0,x2:0,y2:1,
+                    stop:0 #E8EDF3, stop:0.16 #AAB5C3, stop:0.52 #647184, stop:1 #303B4A);
+                color: #FFFFFF; border: 1px solid rgba(255,255,255,0.48);
+                border-top: 1px solid rgba(255,255,255,0.82);
                 border-radius: 12px; min-width: 38px; min-height: 34px; font-weight: 750;
             }
-            QPushButton:hover { background: #65758A; border-color: #F3F6FA; }
-            QPushButton:pressed { background: #172230; }
-            QSlider::groove:horizontal { height: 7px; background: #354254; border-radius: 4px; }
-            QSlider::sub-page:horizontal { background: #C7D0DC; border-radius: 4px; }
+            QPushButton:hover { border-color: #FFFFFF; background: #8F9CAD; }
+            QPushButton:pressed { background: #202936; }
+            QSlider::groove:horizontal { height: 7px; background: #293442; border-radius: 4px; }
+            QSlider::sub-page:horizontal { background: #DCE4ED; border-radius: 4px; }
             QSlider::handle:horizontal { background: #FFFFFF; border: 2px solid #C7D0DC; width: 14px; margin: -5px 0; border-radius: 8px; }
         """)
         layout = QVBoxLayout(self)
