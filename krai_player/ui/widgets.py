@@ -136,7 +136,20 @@ class ImmersiveVisualizerWindow(QWidget):
         super().__init__(parent,Qt.Window|Qt.FramelessWindowHint)
         self.setObjectName("ImmersiveVisualizerWindow")
         self.setAttribute(Qt.WA_DeleteOnClose, True)
-        self.setStyleSheet("QWidget#ImmersiveVisualizerWindow { background:#070B11; color:#F4F7FB; }")
+        self.setStyleSheet("""
+            QWidget#ImmersiveVisualizerWindow {
+                background: qlineargradient(x1:0,y1:0,x2:1,y2:1,
+                    stop:0 #070A0F, stop:0.42 #202833, stop:0.58 #101720, stop:1 #05080D);
+                color:#F4F7FB;
+            }
+            QComboBox {
+                color:#F4F7FB; padding:10px 16px; min-height:22px;
+                background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #7B8795,stop:0.12 #4C5867,stop:1 #171F2A);
+                border:1px solid rgba(255,255,255,0.42);
+                border-top:1px solid rgba(255,255,255,0.78); border-radius:14px;
+            }
+            QComboBox QAbstractItemView { background:#202A36; color:#F4F7FB; selection-background-color:#657487; }
+        """)
         self.visualizer=NeonVisualizerWidget()
         self.visualizer.set_accent_color(accent_color)
         self.visualizer.set_mode(mode)
@@ -155,7 +168,17 @@ class ImmersiveVisualizerWindow(QWidget):
         self.mode_combo.currentIndexChanged.connect(lambda:self.visualizer.set_mode(self.mode_combo.currentData()))
         self.mode_combo.setMinimumWidth(170); top.addWidget(self.mode_combo)
         close_btn=QPushButton("✕"); close_btn.setFixedSize(42,42)
-        close_btn.setStyleSheet("QPushButton { color:#F4F7FB;background:rgba(255,255,255,0.09);border:1px solid rgba(255,255,255,0.24);border-radius:21px;font-size:17px; } QPushButton:hover { background:rgba(255,255,255,0.2); }")
+        close_btn.setStyleSheet("""
+            QPushButton {
+                color:#FFFFFF;
+                background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #8793A1,stop:0.18 #596675,stop:0.52 #303B48,stop:1 #141B24);
+                border:1px solid rgba(255,255,255,0.48);
+                border-top:1px solid rgba(255,255,255,0.82);
+                border-radius:21px; font-size:17px; font-weight:800;
+            }
+            QPushButton:hover { border-color:#FFFFFF; background:#697889; }
+            QPushButton:pressed { background:#111821; }
+        """)
         close_btn.clicked.connect(self.close); top.addWidget(close_btn); root.addLayout(top)
         root.addStretch(1); self.visualizer.setMinimumHeight(260); root.addWidget(self.visualizer,2)
         root.addStretch(1)
@@ -195,12 +218,13 @@ class MediaPosterCard(QFrame):
         self.setStyleSheet("""
             QFrame {
                 background: qlineargradient(x1:0,y1:0,x2:1,y2:1,
-                    stop:0 rgba(48,60,76,248), stop:0.55 rgba(29,40,54,250), stop:1 rgba(19,28,40,250));
-                border: 1px solid rgba(221,232,245,0.20);
-                border-top: 1px solid rgba(255,255,255,0.30);
-                border-radius: 17px;
+                    stop:0 rgba(111,125,143,248), stop:0.08 rgba(55,67,82,250), stop:0.52 rgba(27,36,48,252), stop:1 rgba(12,18,27,255));
+                border: 1px solid rgba(221,232,245,0.34);
+                border-top: 1px solid rgba(255,255,255,0.48);
+                border-bottom: 1px solid rgba(0,0,0,0.72);
+                border-radius: 18px;
             }
-            QFrame:hover { border: 1px solid rgba(220,232,246,0.68); }
+            QFrame:hover { border: 1px solid rgba(235,243,252,0.82); }
         """)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(10, 10, 10, 10)
