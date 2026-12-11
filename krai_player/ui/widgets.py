@@ -28,6 +28,8 @@ def format_ms(ms: int) -> str:
 
 class NeonVisualizerWidget(QWidget):
     """Premium audio visualizer with Spectrum, Bass Pulse and Liquid Waves."""
+    double_clicked = Signal()
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.bars=[0.06]*32
@@ -121,6 +123,13 @@ class NeonVisualizerWidget(QWidget):
             painter.setPen(QPen(QColor(255,255,255,42-layer*7),1.0))
             painter.drawPath(path)
 
+    def mouseDoubleClickEvent(self,event):
+        if event.button() == Qt.LeftButton:
+            self.double_clicked.emit()
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
+
     def advance_animation(self):
         # Compatibility hook: no synthetic movement is added to real audio data.
         self.update()
@@ -150,6 +159,7 @@ class ImmersiveVisualizerWindow(QWidget):
         self.visualizer=NeonVisualizerWidget()
         self.visualizer.set_accent_color(accent_color)
         self.visualizer.set_mode(mode)
+        self.visualizer.double_clicked.connect(self._toggle_fullscreen)
         root=QVBoxLayout(self); root.setContentsMargins(34,24,34,28); root.setSpacing(18)
         top=QHBoxLayout()
         brand=QLabel("KRAI  /  IMMERSIVE")
@@ -192,6 +202,21 @@ class ImmersiveVisualizerWindow(QWidget):
         if idx>=0:self.mode_combo.setCurrentIndex(idx)
 
     def update_bars(self,values):self.visualizer.update_bars(values)
+
+    def _toggle_fullscreen(self):
+        if self.isFullScreen():
+            self.showNormal()
+        else:
+            self.showFullScreen()
+        self.raise_()
+        self.activateWindow()
+
+    def mouseDoubleClickEvent(self,event):
+        if event.button() == Qt.LeftButton:
+            self._toggle_fullscreen()
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
 
     def keyPressEvent(self,event):
         if event.key()==Qt.Key_Escape:
