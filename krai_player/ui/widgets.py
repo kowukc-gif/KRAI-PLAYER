@@ -29,7 +29,18 @@ class NeonVisualizerWidget(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.bars = [0.06] * 32
+        self._fullscreen_callback = None
         self.setMinimumHeight(90)
+
+    def set_fullscreen_callback(self, callback):
+        self._fullscreen_callback = callback
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.LeftButton and self._fullscreen_callback:
+            self._fullscreen_callback()
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
 
     def update_bars(self, values: list[float]):
         self.bars = values
