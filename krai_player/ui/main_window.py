@@ -1798,11 +1798,6 @@ class KraiMainWindow(QMainWindow):
             if self._music_playlist_items is not None
             else self.db.get_all_media("audio", search, sort_by)
         )
-        if self._music_playlist_items is not None and sort_by in ("added_at_desc", "added_at_asc"):
-            source_tracks.sort(
-                key=lambda track: float(track.get("added_at", 0) or 0),
-                reverse=(sort_by == "added_at_desc"),
-            )
         if self._music_playlist_items is not None and search:
             needle = search.casefold()
             source_tracks = [
@@ -2041,6 +2036,7 @@ class KraiMainWindow(QMainWindow):
             elif os.path.isdir(path):
                 for root, dirs, filenames in os.walk(path):
                     dirs.sort(key=_natural_sort_key)
+                    filenames.sort(key=_natural_sort_key)
                     for filename in filenames:
                         full_path = os.path.join(root, filename)
                         if classify_file(full_path) == "audio":
