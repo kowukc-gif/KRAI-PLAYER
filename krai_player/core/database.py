@@ -226,12 +226,14 @@ class MediaDatabase:
             query += " AND is_favorite = 1"
 
         order_map = {
-            "added_at_desc": "added_at DESC",
-            "title_asc": "title COLLATE NOCASE ASC",
-            "title_desc": "title COLLATE NOCASE DESC",
+            "added_at_desc": "added_at DESC, title COLLATE NOCASE ASC",
+            "added_at_asc": "added_at ASC, title COLLATE NOCASE ASC",
+            "title_asc": "title COLLATE NOCASE ASC, artist COLLATE NOCASE ASC",
+            "title_desc": "title COLLATE NOCASE DESC, artist COLLATE NOCASE ASC",
             "artist_asc": "artist COLLATE NOCASE ASC, title COLLATE NOCASE ASC",
-            "duration_desc": "duration_ms DESC",
-            "recent_desc": "last_played_at DESC",
+            "artist_desc": "artist COLLATE NOCASE DESC, title COLLATE NOCASE ASC",
+            "duration_desc": "duration_ms DESC, title COLLATE NOCASE ASC",
+            "recent_desc": "last_played_at DESC, title COLLATE NOCASE ASC",
         }
         query += f" ORDER BY {order_map.get(sort_by, 'added_at DESC')}"
         cur = self.conn.execute(query, params)
