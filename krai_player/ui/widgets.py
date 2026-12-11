@@ -91,13 +91,13 @@ class MediaPosterCard(QFrame):
         self.setFixedSize(215, 295)
         self.setStyleSheet("""
             QFrame {
-                background-color: rgba(20, 15, 36, 225);
-                border: 1px solid rgba(168, 85, 247, 0.30);
-                border-radius: 14px;
+                background: qlineargradient(x1:0,y1:0,x2:1,y2:1,
+                    stop:0 rgba(49,43,62,248), stop:0.55 rgba(32,28,42,250), stop:1 rgba(25,22,34,250));
+                border: 1px solid rgba(221,207,250,0.16);
+                border-top: 1px solid rgba(255,255,255,0.22);
+                border-radius: 17px;
             }
-            QFrame:hover {
-                border: 1px solid #E0AAFF;
-            }
+            QFrame:hover { border: 1px solid rgba(192,165,239,0.62); }
         """)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(10, 10, 10, 10)
@@ -153,10 +153,10 @@ class MediaPosterCard(QFrame):
 class NeonToast(QFrame):
     def __init__(self, parent: QWidget, text: str, is_error: bool = False):
         super().__init__(parent)
-        border_col = "#F43F5E" if is_error else "#C084FC"
+        border_col = "#D96B7F" if is_error else "#B99BEF"
         self.setStyleSheet(f"""
             QFrame {{
-                background-color: rgba(16, 11, 30, 245);
+                background-color: rgba(35, 30, 45, 248);
                 border: 1px solid {border_col};
                 border-radius: 12px;
                 padding: 10px 16px;
@@ -191,7 +191,7 @@ class KraiSplashScreen(QSplashScreen):
         painter.drawText(QRectF(0, 165, 560, 44), Qt.AlignCenter, "KRAI PLAYER")
         painter.setPen(QColor("#C084FC"))
         painter.setFont(QFont("Segoe UI", 11, QFont.DemiBold))
-        painter.drawText(QRectF(0, 212, 560, 28), Qt.AlignCenter, "BLACK NEON EDITION  •  WINDOWS x64")
+        painter.drawText(QRectF(0, 212, 560, 28), Qt.AlignCenter, "PREMIUM GLASS EDITION  •  WINDOWS x64")
         painter.end()
         super().__init__(pm)
         self.setWindowFlag(Qt.WindowStaysOnTopHint)
