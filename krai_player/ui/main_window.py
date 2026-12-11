@@ -24,13 +24,19 @@ class WinampMiniPlayer(QWidget):
         self.setWindowTitle("KRAI PLAYER — Mini")
         self.setFixedSize(390, 142)
         self.setStyleSheet("""
-            QWidget { background: #100A1C; color: #F3E8FF; }
-            QLabel { color: #F3E8FF; }
-            QPushButton { background: #28183E; color: #FFFFFF; border: 1px solid #A855F7; border-radius: 8px; min-width: 34px; min-height: 30px; font-weight: 700; }
-            QPushButton:hover { background: #5B21B6; }
-            QSlider::groove:horizontal { height: 5px; background: #392653; border-radius: 2px; }
-            QSlider::sub-page:horizontal { background: #C084FC; border-radius: 2px; }
-            QSlider::handle:horizontal { background: #FFFFFF; width: 10px; margin: -4px 0; border-radius: 5px; }
+            QWidget { background: #191622; color: #F4F0FA; }
+            QLabel { color: #F4F0FA; }
+            QPushButton {
+                background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #51485F,stop:1 #292432);
+                color: #FFFFFF; border: 1px solid rgba(225,213,246,0.28);
+                border-top: 1px solid rgba(255,255,255,0.38);
+                border-radius: 12px; min-width: 38px; min-height: 34px; font-weight: 750;
+            }
+            QPushButton:hover { background: #625273; border-color: #BDA1EA; }
+            QPushButton:pressed { background: #211C29; }
+            QSlider::groove:horizontal { height: 7px; background: #332D3E; border-radius: 4px; }
+            QSlider::sub-page:horizontal { background: #A98AE0; border-radius: 4px; }
+            QSlider::handle:horizontal { background: #FFFFFF; border: 2px solid #9577C7; width: 14px; margin: -5px 0; border-radius: 8px; }
         """)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(10, 8, 10, 8)
@@ -142,7 +148,7 @@ class KraiMainWindow(QMainWindow):
         self._show_remaining_time = False
         self._closing = False
 
-        self.setWindowTitle("KRAI PLAYER — Black Neon Edition")
+        self.setWindowTitle("KRAI PLAYER — Premium Glass Edition")
         self.resize(1380, 860)
         if os.path.exists(logo_path):
             self.setWindowIcon(QIcon(logo_path))
