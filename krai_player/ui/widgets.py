@@ -126,9 +126,11 @@ class NeonVisualizerWidget(QWidget):
 
 class ImmersiveVisualizerWindow(QWidget):
     """Borderless fullscreen listening experience with live mode switching."""
+    closed = Signal(object)
     def __init__(self,accent_color="#C7D0DC",mode="spectrum",parent=None):
         super().__init__(parent,Qt.Window|Qt.FramelessWindowHint)
         self.setObjectName("ImmersiveVisualizerWindow")
+        self.setAttribute(Qt.WA_DeleteOnClose, True)
         self.setStyleSheet("QWidget#ImmersiveVisualizerWindow { background:#070B11; color:#F4F7FB; }")
         self.visualizer=NeonVisualizerWidget()
         self.visualizer.set_accent_color(accent_color)
@@ -171,6 +173,7 @@ class ImmersiveVisualizerWindow(QWidget):
 
     def closeEvent(self,event):
         self._timer.stop()
+        self.closed.emit(self)
         super().closeEvent(event)
 
 
