@@ -943,7 +943,6 @@ class KraiMainWindow(QMainWindow):
             QMenu::item:selected { background: rgba(170,190,207,.28); color: #FFFFFF; }
             QMenu::item:checked { color: #FFFFFF; background: rgba(183,202,218,.20); }
         """)
-        self._visualizer_style_actions = getattr(self, "_visualizer_style_actions", [])
         actions = {}
         choices = (
             ("metal", "✦  Premium Spectrum"),
@@ -966,7 +965,6 @@ class KraiMainWindow(QMainWindow):
         )
         button.setMenu(menu)
         button._style_actions = actions
-        self._visualizer_style_actions.append(actions)
         self._sync_visualizer_style_buttons()
         return button
 
@@ -977,14 +975,13 @@ class KraiMainWindow(QMainWindow):
 
     def _sync_visualizer_style_buttons(self):
         selected = self.visualizer.style_name
-        for actions in getattr(self, "_visualizer_style_actions", []):
-            for name, action in actions.items():
-                action.setChecked(name == selected)
         label = self.visualizer.STYLE_LABELS.get(selected, "PREMIUM SPECTRUM")
         for selector_name in ("_visualizer_style_selector", "_visualizer_fullscreen_style_selector"):
             selector = getattr(self, selector_name, None)
             if selector:
                 selector.setText(f"{label}  ▾")
+                for name, action in getattr(selector, "_style_actions", {}).items():
+                    action.setChecked(name == selected)
 
     def _build_visualizer_fullscreen_controls(self, parent):
         panel = QFrame(parent)
