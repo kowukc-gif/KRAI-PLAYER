@@ -174,6 +174,16 @@ if (!(Test-Path (Join-Path $appVlcDir "plugins"))) {
 
 Write-Host "VLC runtime successfully copied into application." -ForegroundColor Green
 
+    Write-Host "`n[6.5/7] Launching the frozen Windows application for a startup smoke test..." -ForegroundColor Yellow
+    $smokeProcess = Start-Process -FilePath $appExe -PassThru
+    Start-Sleep -Seconds 10
+    $smokeProcess.Refresh()
+    if ($smokeProcess.HasExited) {
+        throw "Frozen KRAI_PLAYER.exe exited during the startup smoke test (code $($smokeProcess.ExitCode))."
+    }
+    Stop-Process -Id $smokeProcess.Id -Force
+    Write-Host "Frozen application startup smoke test passed." -ForegroundColor Green
+
     Write-Host "`n[7/7] Preparing Inno Setup and compiling the offline installer..." -ForegroundColor Yellow
     $iscc = Join-Path $InnoDir "ISCC.exe"
     if (!(Test-Path $iscc)) {
