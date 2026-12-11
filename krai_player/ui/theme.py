@@ -87,7 +87,7 @@ QMainWindow, QWidget#CentralRoot {{
 QDialog, QMessageBox {{ background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #252C36,stop:1 #11161E); color: #F5F7FA; }}
 QGroupBox {{ color:#E8EDF4; font-weight:700; border:1px solid rgba(220,230,242,0.17); border-top:1px solid rgba(255,255,255,0.27); border-radius:15px; margin-top:13px; padding:14px 10px 10px; }}
 QGroupBox::title {{ subcontrol-origin:margin; left:14px; padding:0 7px; color:#DCE4EF; }}
-QTabWidget::pane {{ background:rgba(18,23,31,0.94); border:1px solid rgba(220,230,242,0.18); border-radius:13px; }}
+QTabWidget::pane {{ background:rgba(22,28,37,218); border:1px solid rgba(220,230,242,0.18); border-radius:13px; }}
 QTabBar::tab {{ color:#AEB9C8; background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #303946,stop:1 #1B222C); border:1px solid rgba(255,255,255,0.12); padding:9px 17px; margin-right:4px; border-top-left-radius:10px; border-top-right-radius:10px; }}
 QTabBar::tab:selected {{ color:#FFFFFF; background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #687586,stop:1 #303B49); border-color:{p['accent_bright']}; }}
 QToolButton {{ color:#E9EEF5; background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #505B69,stop:0.5 #303A47,stop:1 #1B232E); border:1px solid rgba(255,255,255,0.22); border-top:1px solid rgba(255,255,255,0.48); border-radius:10px; padding:7px 11px; }}
@@ -96,34 +96,35 @@ QToolButton:pressed {{ background:#151B24; }}
 QWidget {{ selection-background-color: {p['selection']}; selection-color: #FFFFFF; }}
 QFrame#Sidebar {{
     background: qlineargradient(x1:0,y1:0,x2:1,y2:0,
-        stop:0 #101217, stop:1 #171B22);
-    border-right: 1px solid rgba(255,255,255,0.075);
+        stop:0 rgba(13,17,24,226), stop:1 rgba(25,31,41,210));
+    border-right: 1px solid rgba(235,242,250,0.13);
 }}
 QFrame#TransportBar {{
     background: qlineargradient(x1:0,y1:0,x2:0,y2:1,
-        stop:0 rgba(37,42,51,248), stop:1 rgba(18,21,28,252));
-    border-top: 1px solid rgba(255,255,255,0.16);
+        stop:0 rgba(64,72,84,224), stop:0.08 rgba(37,44,55,218), stop:1 rgba(17,22,30,232));
+    border-top: 1px solid rgba(255,255,255,0.25);
 }}
 QFrame.GlassPanel {{
     background: qlineargradient(x1:0,y1:0,x2:1,y2:1,
-        stop:0 rgba(42,47,57,238), stop:0.52 rgba(27,31,39,246), stop:1 rgba(18,21,28,250));
-    border: 1px solid rgba(255,255,255,0.105);
-    border-top: 1px solid rgba(255,255,255,0.19);
+        stop:0 rgba(91,103,119,190), stop:0.12 rgba(48,57,70,178), stop:0.56 rgba(28,35,46,190), stop:1 rgba(17,22,30,205));
+    border: 1px solid rgba(226,236,248,0.20);
+    border-top: 1px solid rgba(255,255,255,0.38);
+    border-bottom: 1px solid rgba(0,0,0,0.38);
     border-radius: 20px;
 }}
 QPushButton {{
     color: #F5F7FA;
     background: qlineargradient(x1:0,y1:0,x2:0,y2:1,
-        stop:0 #778392, stop:0.10 #596575, stop:0.48 #343E4B, stop:0.52 #29323E, stop:1 #171E28);
-    border: 1px solid rgba(225,234,245,0.28);
-    border-top: 1px solid rgba(255,255,255,0.62);
-    border-bottom: 1px solid rgba(0,0,0,0.72);
+        stop:0 #AEB8C5, stop:0.08 #7C8999, stop:0.24 #566273, stop:0.52 #3B4655, stop:0.54 #303A48, stop:1 #202936);
+    border: 1px solid rgba(231,239,249,0.30);
+    border-top: 1px solid rgba(255,255,255,0.76);
+    border-bottom: 1px solid rgba(0,0,0,0.58);
     border-radius: 13px;
     padding: 9px 16px;
     font-weight: 650;
 }}
 QPushButton:hover {{
-    background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #9AA6B5,stop:0.45 #596777,stop:1 #27313E);
+    background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #C4CEDA,stop:0.35 #718094,stop:1 #303B49);
     border: 1px solid {p['accent_bright']};
 }}
 QPushButton:pressed {{ background: #171B22; border: 1px solid {p['accent']}; }}
@@ -155,7 +156,7 @@ QPushButton.NeonPrimary {{
 QPushButton.NeonPrimary:hover {{ border-color: #FFFFFF; }}
 QPushButton.NeonPrimary:pressed {{ background: {p['accent_deep']}; }}
 QPushButton.NeonSecondary {{
-    background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #414854,stop:1 #252B34);
+    background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #778392,stop:0.16 #4B5665,stop:1 #252E3A);
     color: #E8ECF2; border: 1px solid rgba(255,255,255,0.12);
     border-top: 1px solid rgba(255,255,255,0.19); border-radius: 13px;
     padding: 8px 15px; font-weight: 650;
@@ -175,7 +176,7 @@ QPushButton.PlayHeroBtn {{
     border-radius: 29px; min-width: 58px; min-height: 58px; font-size: 20px; font-weight: 900;
 }}
 QLineEdit, QComboBox, QListWidget, QKeySequenceEdit, QSpinBox, QDoubleSpinBox, QTextEdit, QPlainTextEdit {{
-    background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 rgba(8,12,18,248),stop:1 rgba(25,32,42,248)); color:#F5F7FA;
+    background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 rgba(9,14,21,218),stop:1 rgba(35,44,57,205)); color:#F5F7FA;
     border:1px solid rgba(210,224,241,0.20); border-top:1px solid rgba(255,255,255,0.16); border-radius:12px; padding:9px 12px;
 }}
 QComboBox::drop-down {{ border:none; width:28px; }}
