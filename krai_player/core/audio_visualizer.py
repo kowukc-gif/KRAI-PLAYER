@@ -58,13 +58,27 @@ class AudioSpectrumWorker(QThread):
                     continue
 
                 audio = np.asarray(samples, dtype=np.float32)
-                mono = audio.mean(axis=1) if audio.ndim > 1 else audio
-                if mono.size < self.BLOCK_SIZE:
-                    mono = np.pad(mono, (0, self.BLOCK_SIZE - mono.size))
-                elif mono.size > self.BLOCK_SIZE:
-                    mono = mono[-self.BLOCK_SIZE:]
+                if audio.ndim > 1:
+                    if audio.shape[0] < self.BLOCK_SIZE:
+                        audio = np.pad(
+                            audio,
+                            ((0, self.BLOCK_SIZE - audio.shape[0]), (0, 0)),
+                        )
+                    elif audio.shape[0] > self.BLOCK_SIZE:
+                        audio = audio[-self.BLOCK_SIZE:, :]
 
-                fft = np.abs(np.fft.rfft(mono * window)) / window_gain
+                    # Measure channel energy independently. Downmixing to mono can
+                    # cancel low frequencies when stereo channels are out of phase.
+                    channel_fft = np.fft.rfft(audio * window[:, None], axis=0)
+                    fft = np.sqrt(
+                        np.mean(np.square(np.abs(channel_fft)), axis=1)
+                    ) / window_gain
+                else:
+                    if audio.size < self.BLOCK_SIZE:
+                        audio = np.pad(audio, (0, self.BLOCK_SIZE - audio.size))
+                    elif audio.size > self.BLOCK_SIZE:
+                        audio = audio[-self.BLOCK_SIZE:]
+                    fft = np.abs(np.fft.rfft(audio * window)) / window_gain
                 for index in range(self.BAND_COUNT):
                     first = int(np.searchsorted(frequencies, edges[index], side="left"))
                     last = int(np.searchsorted(frequencies, edges[index + 1], side="right"))
@@ -73,8 +87,8 @@ class AudioSpectrumWorker(QThread):
                     band = fft[first:last]
                     level = float(np.sqrt(np.mean(np.square(band)))) if band.size else 0.0
                     decibels = 20.0 * np.log10(max(level, 1e-7))
-                    normalized = np.clip((decibels + 72.0) / 54.0, 0.0, 1.0)
-                    target = float(normalized ** 0.72)
+                    normalized = np.clip((decibels + 78.0) / 60.0, 0.0, 1.0)
+                    target = float(normalized ** 0.68)
                     smoothing = 0.66 if target > smooth[index] else 0.23
                     smooth[index] += (target - smooth[index]) * smoothing
 
