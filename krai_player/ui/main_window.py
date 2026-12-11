@@ -1338,7 +1338,9 @@ class KraiMainWindow(QMainWindow):
 
         # LibVLC должен получить HWND отдельного полноэкранного виджета:
         # простое разворачивание главного окна не растягивает видеоповерхность.
-        self._fullscreen_video_window = FullscreenVideoSurface(\n            self.exit_fullscreen, self.show_video_context_menu, self.toggle_fullscreen\n        )
+        self._fullscreen_video_window = FullscreenVideoSurface(
+            self.exit_fullscreen, self.show_video_context_menu, self.toggle_fullscreen
+        )
         self._fullscreen_video_window.showFullScreen()
         self._fullscreen_video_window.winId()
         self.engine.set_video_output(int(self._fullscreen_video_window.winId()))
