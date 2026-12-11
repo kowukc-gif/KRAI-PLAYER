@@ -225,7 +225,9 @@ class NeonVisualizerWidget(QWidget):
             0.22 if bass_target > self._bass_energy else 0.10
         )
         self._phase = (self._phase + 0.022 + self._bass_energy * 0.018) % (math.pi * 200)
-        if changed and self.isVisible():
+        # Keep the liquid and bass styles flowing between FFT packets too.
+        # The widget is only repainted while visible, so hidden pages stay inexpensive.
+        if self.isVisible():
             self.update()
 
     def _draw_glass_background(self, painter, w, h):
@@ -412,9 +414,10 @@ class NeonVisualizerWidget(QWidget):
         painter.setPen(QColor(18, 27, 35, 238))
         painter.setFont(QFont("Segoe UI", max(11, int(core_radius * 0.34)), QFont.Black))
         painter.drawText(QRectF(cx - core_radius * 0.75, cy - 13, core_radius * 1.5, 27), Qt.AlignCenter, "KRAI")
-        painter.setPen(QColor(235, 243, 249, 210))
-        painter.setFont(QFont("Segoe UI", 8, QFont.DemiBold))
-        painter.drawText(QRectF(cx - 65, cy + core_radius + 12, 130, 15), Qt.AlignCenter, "BASS  /  LIVE")
+        if h > 180:
+            painter.setPen(QColor(235, 243, 249, 210))
+            painter.setFont(QFont("Segoe UI", 8, QFont.DemiBold))
+            painter.drawText(QRectF(cx - 65, cy + core_radius + 12, 130, 15), Qt.AlignCenter, "BASS  /  LIVE")
 
     def paintEvent(self, event):
         painter = QPainter(self)
