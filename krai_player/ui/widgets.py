@@ -26,6 +26,23 @@ def format_ms(ms: int) -> str:
     return f"{h:02d}:{m:02d}:{s:02d}" if h > 0 else f"{m:02d}:{s:02d}"
 
 
+class ClickablePosterLabel(QLabel):
+    """Poster surface that starts its media item when clicked."""
+
+    activated = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setCursor(Qt.PointingHandCursor)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.activated.emit()
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+
 class PremiumIconButton(QPushButton):
     """Minimal vector transport glyphs painted over the translucent metallic button."""
 
@@ -138,6 +155,46 @@ class PremiumIconButton(QPushButton):
             else:
                 painter.drawLine(QPointF(cx + scale * 0.42, cy - scale * 0.43), QPointF(cx + scale, cy + scale * 0.43))
                 painter.drawLine(QPointF(cx + scale, cy - scale * 0.43), QPointF(cx + scale * 0.42, cy + scale * 0.43))
+        elif self.icon_name == "more":
+            dot_radius = max(1.7, scale * 0.15)
+            for offset in (-scale * 0.48, 0, scale * 0.48):
+                painter.setPen(Qt.NoPen)
+                painter.setBrush(color)
+                painter.drawEllipse(QPointF(cx + offset, cy), dot_radius, dot_radius)
+        elif self.icon_name == "fullscreen-exit":
+            # A compact, font-independent collapse glyph for the fullscreen host.
+            painter.drawLine(
+                QPointF(cx - scale * 0.78, cy - scale * 0.30),
+                QPointF(cx - scale * 0.30, cy - scale * 0.30),
+            )
+            painter.drawLine(
+                QPointF(cx - scale * 0.30, cy - scale * 0.30),
+                QPointF(cx - scale * 0.30, cy - scale * 0.78),
+            )
+            painter.drawLine(
+                QPointF(cx + scale * 0.78, cy + scale * 0.30),
+                QPointF(cx + scale * 0.30, cy + scale * 0.30),
+            )
+            painter.drawLine(
+                QPointF(cx + scale * 0.30, cy + scale * 0.30),
+                QPointF(cx + scale * 0.30, cy + scale * 0.78),
+            )
+            painter.drawLine(
+                QPointF(cx + scale * 0.78, cy - scale * 0.30),
+                QPointF(cx + scale * 0.30, cy - scale * 0.30),
+            )
+            painter.drawLine(
+                QPointF(cx + scale * 0.30, cy - scale * 0.30),
+                QPointF(cx + scale * 0.30, cy - scale * 0.78),
+            )
+            painter.drawLine(
+                QPointF(cx - scale * 0.78, cy + scale * 0.30),
+                QPointF(cx - scale * 0.30, cy + scale * 0.30),
+            )
+            painter.drawLine(
+                QPointF(cx - scale * 0.30, cy + scale * 0.30),
+                QPointF(cx - scale * 0.30, cy + scale * 0.78),
+            )
         painter.end()
 
 
@@ -619,9 +676,11 @@ class MediaPosterCard(QFrame):
         layout.setContentsMargins(10, 10, 10, 10)
         layout.setSpacing(6)
 
-        self.cover_lbl = QLabel()
+        self.cover_lbl = ClickablePosterLabel()
         self.cover_lbl.setFixedSize(193, 185)
         self.cover_lbl.setAlignment(Qt.AlignCenter)
+        self.cover_lbl.setToolTip("Нажмите на обложку, чтобы воспроизвести")
+        self.cover_lbl.activated.connect(lambda: self.play_requested.emit(self.item))
         self._load_poster()
         layout.addWidget(self.cover_lbl)
 
@@ -634,22 +693,11 @@ class MediaPosterCard(QFrame):
         meta_lbl.setStyleSheet("font-size: 11px; color: #AEBBC6; border: none;")
         layout.addWidget(meta_lbl)
 
-        btn_row = QHBoxLayout()
         play_btn = QPushButton("▶ Играть")
         play_btn.setProperty("class", "NeonPrimary")
+        play_btn.setToolTip("Воспроизвести этот файл")
         play_btn.clicked.connect(lambda: self.play_requested.emit(self.item))
-        btn_row.addWidget(play_btn, 1)
-
-        pl_btn = QPushButton("+")
-        pl_btn.setProperty("class", "NeonSecondary")
-        pl_btn.clicked.connect(lambda: self.add_playlist_requested.emit(self.item))
-        btn_row.addWidget(pl_btn)
-
-        cov_btn = QPushButton("🖼")
-        cov_btn.setProperty("class", "NeonSecondary")
-        cov_btn.clicked.connect(lambda: self.change_cover_requested.emit(self.item))
-        btn_row.addWidget(cov_btn)
-        layout.addLayout(btn_row)
+        layout.addWidget(play_btn)
 
     def _load_poster(self):
         p = self.item.get("poster_path", "")
