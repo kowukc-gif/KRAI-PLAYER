@@ -708,7 +708,6 @@ class KraiMainWindow(QMainWindow):
 
         self._visualizer_host = left
         self._visualizer_layout = ll
-        self._visualizer_layout_index = ll.count()
         self.visualizer = NeonVisualizerWidget()
         self.visualizer.set_style(self.db.get_setting("visualizer_style", "metal"))
         self.visualizer.set_fullscreen_callback(self.toggle_visualizer_fullscreen)
@@ -730,6 +729,7 @@ class KraiMainWindow(QMainWindow):
             self._visualizer_style_buttons[style_name] = button
             style_row.addWidget(button)
         ll.addLayout(style_row)
+        self._visualizer_layout_index = ll.count()
         ll.addWidget(self.visualizer, 1)
         self._sync_visualizer_style_buttons()
 
