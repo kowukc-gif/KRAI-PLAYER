@@ -414,11 +414,24 @@ class KraiMainWindow(QMainWindow):
         self.video_splitter = QSplitter(Qt.Vertical, page)
         self.video_splitter.setObjectName("VideoWorkspaceSplitter")
         self.video_splitter.setChildrenCollapsible(False)
-        self.video_splitter.setHandleWidth(8)
+        self.video_splitter.setHandleWidth(10)
+        self.video_splitter.setStyleSheet("""
+            QSplitter#VideoWorkspaceSplitter::handle:vertical {
+                background: qlineargradient(x1:0,y1:0,x2:1,y2:0,
+                    stop:0 rgba(105,119,137,0.22),
+                    stop:0.5 rgba(220,229,239,0.72),
+                    stop:1 rgba(105,119,137,0.22));
+                border-top: 1px solid rgba(255,255,255,0.24);
+                border-bottom: 1px solid rgba(10,16,24,0.5);
+            }
+            QSplitter#VideoWorkspaceSplitter::handle:vertical:hover {
+                background: rgba(215,225,238,0.82);
+            }
+        """)
         self.video_surface = VideoSurface(
             self.toggle_fullscreen, self.show_video_context_menu
         )
-        self.video_surface.setMinimumHeight(340)
+        self.video_surface.setMinimumHeight(220)
         self._video_surface_normal_style = "background-color: #05080D; border: 1px solid rgba(199,208,220,0.42); border-radius: 12px;"
         self.video_surface.setStyleSheet(self._video_surface_normal_style)
         self._video_page_layout = lay
@@ -557,6 +570,7 @@ class KraiMainWindow(QMainWindow):
         self.video_splitter.setStretchFactor(0, 4)
         self.video_splitter.setStretchFactor(1, 1)
         self.video_splitter.setSizes([560, 260])
+        self.video_splitter.handle(1).setToolTip("Перетащите разделитель вверх или вниз, чтобы изменить размер видео")
         lay.addWidget(self.video_splitter, 1)
         return page
 
