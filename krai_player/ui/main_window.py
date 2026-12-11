@@ -252,6 +252,10 @@ class KraiMainWindow(QMainWindow):
             self.sort_combo.addItem(label, val)
         self.sort_combo.currentIndexChanged.connect(self.refresh_all_views)
         top_bar.addWidget(self.sort_combo)
+        self.chk_favorites_only = QCheckBox("★ Избранное")
+        self.chk_favorites_only.setToolTip("Показывать только избранные аудио и видео")
+        self.chk_favorites_only.toggled.connect(self.refresh_all_views)
+        top_bar.addWidget(self.chk_favorites_only)
         right_col.addLayout(top_bar)
 
         self.pages = QStackedWidget()
@@ -896,12 +900,14 @@ class KraiMainWindow(QMainWindow):
     def refresh_all_views(self):
         search = self.search_input.text()
         sort_by = self.sort_combo.currentData() or "added_at_desc"
-        self._populate_grid(self.home_grid, self.db.get_recent_media(12))
-        self._populate_grid(self.video_grid, self.db.get_all_media("video", search, sort_by))
-        self._populate_grid(self.library_grid, self.db.get_all_media(None, search, sort_by))
+        favorites_only = self.chk_favorites_only.isChecked()
+        recent = self.db.get_favorite_media(12) if favorites_only else self.db.get_recent_media(12)
+        self._populate_grid(self.home_grid, recent)
+        self._populate_grid(self.video_grid, self.db.get_all_media("video", search, sort_by, favorites_only))
+        self._populate_grid(self.library_grid, self.db.get_all_media(None, search, sort_by, favorites_only))
 
         self.music_list.clear()
-        for track in self.db.get_all_media("audio", search, sort_by):
+        for track in self.db.get_all_media("audio", search, sort_by, favorites_only):
             it = QListWidgetItem(f"🎵  {track['title']} — {track['artist']} [{format_ms(track['duration_ms'])}]")
             it.setData(Qt.UserRole, track)
             self.music_list.addItem(it)
@@ -926,7 +932,14 @@ class KraiMainWindow(QMainWindow):
             card.play_requested.connect(self.play_media_item)
             card.add_playlist_requested.connect(self.dialog_add_item_to_playlist)
             card.change_cover_requested.connect(self.dialog_change_item_cover)
+            card.favorite_requested.connect(self.toggle_favorite_item)
             grid.addWidget(card, idx // 4, idx % 4)
+
+    def toggle_favorite_item(self, item: dict, is_favorite: bool):
+        self.db.set_favorite(item["file_path"], is_favorite)
+        if getattr(self, "chk_favorites_only", None) and self.chk_favorites_only.isChecked() and not is_favorite:
+            self.refresh_all_views()
+        NeonToast(self, "Добавлено в избранное" if is_favorite else "Убрано из избранного")
 
     def play_media_item(self, item: dict, queue: list[dict] | None = None):
         if queue is not None:
