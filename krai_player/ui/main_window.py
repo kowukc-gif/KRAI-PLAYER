@@ -213,7 +213,7 @@ class KraiMainWindow(QMainWindow):
         self._is_fullscreen = False
         self._last_saved_pos = 0
 
-        self.setWindowTitle("KRAI PLAYER — Black Neon Edition")
+        self.setWindowTitle("KRAI PLAYER — Premium Silver")
         self.resize(1380, 860)
         if os.path.exists(logo_path):
             self.setWindowIcon(QIcon(logo_path))
@@ -786,6 +786,15 @@ class KraiMainWindow(QMainWindow):
         self.fullscreen_repeat_btn.set_icon_name(self.repeat_btn.icon_name)
         self.fullscreen_vol_lbl.setText(f"{self.vol_slider.value()}%")
         self.fullscreen_title_lbl.setText(self.now_title_lbl.text())
+
+        # Build the fullscreen overlay from the current playback state, including paused playback.
+        current_ms = self.engine.get_position_ms()
+        duration_ms = self.engine.get_duration_ms()
+        self.fullscreen_cur_time_lbl.setText(format_ms(current_ms))
+        remaining_ms = max(0, duration_ms - current_ms)
+        self.fullscreen_tot_time_lbl.setText(f"−{format_ms(remaining_ms)}" if duration_ms > 0 else "−00:00")
+        if duration_ms > 0:
+            self.fullscreen_seek_slider.setValue(int((current_ms / duration_ms) * 1000))
         return panel
 
     def on_fullscreen_seek_released(self):
