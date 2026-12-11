@@ -1,20 +1,39 @@
+import ctypes
 import os
 import json
 import random
 import re
+import sys
 from PySide6.QtCore import Qt, QTimer, QPropertyAnimation, QEasingCurve
 from PySide6.QtGui import QIcon, QPixmap, QKeySequence, QShortcut, QDragEnterEvent, QDropEvent, QCursor
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QFrame, QStackedWidget, QLineEdit, QComboBox, QSlider, QFileDialog,
     QScrollArea, QGridLayout, QListWidget, QListWidgetItem, QInputDialog,
-    QCheckBox, QMenu, QGraphicsOpacityEffect
+    QCheckBox, QMenu, QGraphicsOpacityEffect, QMessageBox
 )
 from ..core.database import MediaDatabase
 from ..core.metadata import extract_metadata, classify_file, LibraryScannerWorker
 from ..core.engine import KraiPlaybackEngine, EQ_PRESETS
 from .theme import BLACK_NEON_QSS
-from .widgets import apply_neon_glow, format_ms, NeonVisualizerWidget, MediaPosterCard, NeonToast
+from .widgets import apply_neon_glow, format_ms, NeonVisualizerWidget, MediaPosterCard, NeonToast, PremiumIconButton
+
+
+def _native_media_volume_command(message):
+    """Read Windows multimedia volume keys when the player owns keyboard focus."""
+    if sys.platform != "win32":
+        return None
+    try:
+        from ctypes import wintypes
+        msg = ctypes.cast(ctypes.c_void_p(int(message)), ctypes.POINTER(wintypes.MSG)).contents
+        if int(msg.message) == 0x0319:  # WM_APPCOMMAND
+            command = (int(msg.lParam) >> 16) & 0x7FF
+            return {8: "mute", 9: -5, 10: 5}.get(command)
+        if int(msg.message) == 0x0100:  # WM_KEYDOWN fallback for HID keyboards
+            return {0xAD: "mute", 0xAE: -5, 0xAF: 5}.get(int(msg.wParam))
+    except Exception:
+        return None
+    return None
 
 
 class VideoSurface(QWidget):
@@ -48,9 +67,10 @@ class FullscreenWindow(QWidget):
     BOTTOM_HOTZONE = 180
     HIDE_DELAY_MS = 2200
 
-    def __init__(self, exit_callback, parent=None):
+    def __init__(self, exit_callback, volume_callback=None, parent=None):
         super().__init__(parent, Qt.Window)
         self._exit_callback = exit_callback
+        self._volume_callback = volume_callback
         self._controls_overlay = None
         self._controls_effect = None
         self._controls_animation = None
@@ -90,6 +110,13 @@ class FullscreenWindow(QWidget):
     def start_mouse_tracking(self):
         self._last_cursor_position = QCursor.pos()
         self._cursor_poll_timer.start()
+
+    def nativeEvent(self, eventType, message):
+        command = _native_media_volume_command(message)
+        if command is not None and self._volume_callback:
+            self._volume_callback(command)
+            return True, 0
+        return super().nativeEvent(eventType, message)
 
     def stop_mouse_tracking(self):
         self._cursor_poll_timer.stop()
@@ -197,6 +224,7 @@ class KraiMainWindow(QMainWindow):
         self._connect_signals()
         self._setup_shortcuts()
         self._restore_saved_settings()
+        self._refresh_repeat_icon()
         self.refresh_all_views()
 
         if self.db.get_setting("auto_scan_on_start", "1") == "1" and self.db.get_watched_folders():
@@ -511,7 +539,7 @@ class KraiMainWindow(QMainWindow):
         pl = QVBoxLayout(panel)
         pl.setSpacing(14)
 
-        self.chk_resume = QCheckBox("Запоминать позицию видео и продолжать с места остановки")
+        self.chk_resume = QCheckBox("Запоминать позицию музыки и видео и предлагать продолжить с места остановки")
         self.chk_resume.setChecked(self.db.get_setting("resume_playback", "1") == "1")
         self.chk_resume.toggled.connect(lambda v: self.db.set_setting("resume_playback", "1" if v else "0"))
         pl.addWidget(self.chk_resume)
@@ -563,28 +591,31 @@ class KraiMainWindow(QMainWindow):
         mid = QVBoxLayout()
         btns = QHBoxLayout()
         btns.addStretch()
-        self.shuffle_btn = QPushButton("🔀")
+        self.shuffle_btn = PremiumIconButton("shuffle")
         self.shuffle_btn.setProperty("class", "TransportBtn")
+        self.shuffle_btn.setCheckable(True)
+        self.shuffle_btn.setChecked(self.shuffle_enabled)
         self.shuffle_btn.clicked.connect(self.toggle_shuffle)
         btns.addWidget(self.shuffle_btn)
 
-        prev_btn = QPushButton("⏮")
+        prev_btn = PremiumIconButton("previous")
         prev_btn.setProperty("class", "TransportBtn")
         prev_btn.clicked.connect(self.play_previous)
         btns.addWidget(prev_btn)
 
-        self.play_pause_btn = QPushButton("▶")
+        self.play_pause_btn = PremiumIconButton("play")
         self.play_pause_btn.setProperty("class", "PlayHeroBtn")
         self.play_pause_btn.clicked.connect(self.engine.toggle_play_pause)
         btns.addWidget(self.play_pause_btn)
 
-        next_btn = QPushButton("⏭")
+        next_btn = PremiumIconButton("next")
         next_btn.setProperty("class", "TransportBtn")
         next_btn.clicked.connect(self.play_next)
         btns.addWidget(next_btn)
 
-        self.repeat_btn = QPushButton("🔁")
+        self.repeat_btn = PremiumIconButton("repeat")
         self.repeat_btn.setProperty("class", "TransportBtn")
+        self.repeat_btn.setToolTip("Режим повтора: " + self.repeat_mode)
         self.repeat_btn.clicked.connect(self.cycle_repeat_mode)
         btns.addWidget(self.repeat_btn)
         btns.addStretch()
@@ -604,7 +635,7 @@ class KraiMainWindow(QMainWindow):
         tl.addLayout(mid, 1)
 
         vol = QHBoxLayout()
-        self.mute_btn = QPushButton("🔊")
+        self.mute_btn = PremiumIconButton("volume")
         self.mute_btn.setProperty("class", "TransportBtn")
         self.mute_btn.clicked.connect(self.toggle_mute)
         vol.addWidget(self.mute_btn)
@@ -703,25 +734,25 @@ class KraiMainWindow(QMainWindow):
         transport = QHBoxLayout()
         transport.addStretch()
 
-        previous_btn = QPushButton("⏮")
+        previous_btn = PremiumIconButton("previous")
         previous_btn.setProperty("class", "TransportBtn")
         previous_btn.setToolTip("Предыдущий файл")
         previous_btn.clicked.connect(self.play_previous)
         transport.addWidget(previous_btn)
 
-        self.fullscreen_play_pause_btn = QPushButton("▶")
+        self.fullscreen_play_pause_btn = PremiumIconButton("play")
         self.fullscreen_play_pause_btn.setProperty("class", "PlayHeroBtn")
         self.fullscreen_play_pause_btn.setToolTip("Пауза / Продолжить")
         self.fullscreen_play_pause_btn.clicked.connect(self.engine.toggle_play_pause)
         transport.addWidget(self.fullscreen_play_pause_btn)
 
-        next_btn = QPushButton("⏭")
+        next_btn = PremiumIconButton("next")
         next_btn.setProperty("class", "TransportBtn")
         next_btn.setToolTip("Следующий файл")
         next_btn.clicked.connect(self.play_next)
         transport.addWidget(next_btn)
 
-        self.fullscreen_repeat_btn = QPushButton("🔁")
+        self.fullscreen_repeat_btn = PremiumIconButton("repeat")
         self.fullscreen_repeat_btn.setProperty("class", "TransportBtn")
         self.fullscreen_repeat_btn.setToolTip("Режим повтора")
         self.fullscreen_repeat_btn.clicked.connect(self.cycle_repeat_mode)
@@ -729,7 +760,7 @@ class KraiMainWindow(QMainWindow):
 
         transport.addStretch()
 
-        self.fullscreen_mute_btn = QPushButton("🔊")
+        self.fullscreen_mute_btn = PremiumIconButton("volume")
         self.fullscreen_mute_btn.setProperty("class", "TransportBtn")
         self.fullscreen_mute_btn.setToolTip("Включить / выключить звук")
         self.fullscreen_mute_btn.clicked.connect(self.toggle_mute)
@@ -749,9 +780,9 @@ class KraiMainWindow(QMainWindow):
         self.fullscreen_vol_slider.blockSignals(True)
         self.fullscreen_vol_slider.setValue(self.vol_slider.value())
         self.fullscreen_vol_slider.blockSignals(False)
-        self.fullscreen_play_pause_btn.setText(self.play_pause_btn.text())
-        self.fullscreen_mute_btn.setText(self.mute_btn.text())
-        self.fullscreen_repeat_btn.setText(self.repeat_btn.text())
+        self.fullscreen_play_pause_btn.set_icon_name(self.play_pause_btn.icon_name)
+        self.fullscreen_mute_btn.set_icon_name(self.mute_btn.icon_name)
+        self.fullscreen_repeat_btn.set_icon_name(self.repeat_btn.icon_name)
         self.fullscreen_vol_lbl.setText(f"{self.vol_slider.value()}%")
         self.fullscreen_title_lbl.setText(self.now_title_lbl.text())
         return panel
@@ -808,6 +839,7 @@ class KraiMainWindow(QMainWindow):
         vol = int(self.db.get_setting("volume", "80"))
         self.vol_slider.setValue(vol)
         self.engine.set_volume(vol)
+        self._sync_mute_buttons(self.engine.is_muted())
         bands = json.loads(self.db.get_setting("eq_bands", "[0,0,0,0,0,0,0,0,0,0]"))
         preamp = float(self.db.get_setting("eq_preamp", "0.0"))
         for i, b in enumerate(bands[:10]):
@@ -861,24 +893,87 @@ class KraiMainWindow(QMainWindow):
             card.change_cover_requested.connect(self.dialog_change_item_cover)
             grid.addWidget(card, idx // 4, idx % 4)
 
-    def play_media_item(self, item: dict, queue: list[dict] | None = None):
+    def save_current_progress(self):
+        """Persist the active item's last position before a switch, pause or exit."""
+        path = self.engine.current_path
+        if not path:
+            return
+        position = self.engine.get_position_ms()
+        duration = self.engine.get_duration_ms()
+        if duration > 0 or position > 0:
+            self.db.update_playback_progress(path, position, duration)
+            self._last_saved_pos = position
+
+    def _ask_resume_position(self, item: dict, resume_ms: int) -> tuple[bool, int]:
+        duration = int(item.get("duration_ms", 0) or 0)
+        if resume_ms < 5000 or (duration > 0 and resume_ms >= duration - 5000):
+            return True, 0
+
+        media_type = item.get("media_type")
+        action = "просмотр" if media_type == "video" else "воспроизведение"
+        dialog = QMessageBox(self)
+        dialog.setWindowTitle("Продолжить с последнего места?")
+        dialog.setIcon(QMessageBox.Icon.Question)
+        dialog.setText(
+            f"{item.get('title', 'Без названия')}\n\n"
+            f"Последняя позиция: {format_ms(resume_ms)}. Продолжить {action} с неё?"
+        )
+        resume_button = dialog.addButton("Продолжить", QMessageBox.ButtonRole.AcceptRole)
+        dialog.addButton("С начала", QMessageBox.ButtonRole.DestructiveRole)
+        cancel_button = dialog.addButton("Отмена", QMessageBox.ButtonRole.RejectRole)
+        dialog.setDefaultButton(resume_button)
+        dialog.exec()
+        clicked = dialog.clickedButton()
+        if clicked is cancel_button:
+            return False, 0
+        return True, resume_ms if clicked is resume_button else 0
+
+    def play_media_item(
+        self,
+        item: dict,
+        queue: list[dict] | None = None,
+        prompt_resume: bool = True,
+    ):
+        target_path = os.path.normpath(item["file_path"])
+        if self.engine.current_path and os.path.normpath(self.engine.current_path) != target_path:
+            self.save_current_progress()
+        elif self.engine.current_path and os.path.normpath(self.engine.current_path) == target_path:
+            # Selecting the active item must not create another player or restart the decoder.
+            self.switch_page("video" if item.get("media_type") == "video" else "music")
+            return
+
         if queue is not None:
             self.play_queue = queue
-        elif not any(x["file_path"] == item["file_path"] for x in self.play_queue):
+        elif not any(os.path.normpath(q["file_path"]) == target_path for q in self.play_queue):
             self.play_queue = self.db.get_all_media(item.get("media_type"))
-        for i, q in enumerate(self.play_queue):
-            if q["file_path"] == item["file_path"]:
-                self.queue_index = i
+        for index, queued_item in enumerate(self.play_queue):
+            if os.path.normpath(queued_item["file_path"]) == target_path:
+                self.queue_index = index
                 break
-        db_item = self.db.get_media_by_path(item["file_path"]) or item
-        resume_ms = int(db_item.get("last_position_ms", 0)) if self.db.get_setting("resume_playback", "1") == "1" and db_item.get("media_type") == "video" else 0
+
+        db_item = self.db.get_media_by_path(target_path) or item
+        resume_enabled = self.db.get_setting("resume_playback", "1") == "1"
+        saved_position = int(db_item.get("last_position_ms", 0) or 0) if resume_enabled else 0
+        resume_ms = 0
+
+        if saved_position > 0 and prompt_resume:
+            proceed, resume_ms = self._ask_resume_position(db_item, saved_position)
+            if not proceed:
+                return
+            if resume_ms == 0:
+                self.db.update_playback_progress(target_path, 0, int(db_item.get("duration_ms", 0) or 0))
+        elif saved_position > 0 and not prompt_resume:
+            # Automatic queue changes start the next item at the beginning and never interrupt playback.
+            resume_ms = 0
+
+        self._last_saved_pos = resume_ms
         if db_item.get("media_type") == "video":
             self.switch_page("video")
             self.engine.set_video_output(int(self.video_surface.winId()))
         else:
             self.switch_page("music")
-        self.engine.load_and_play(db_item["file_path"], db_item, resume_ms=resume_ms)
-        self.db.mark_played(db_item["file_path"])
+        self.engine.load_and_play(target_path, db_item, resume_ms=resume_ms)
+        self.db.mark_played(target_path)
 
     def play_most_recent(self):
         rec = self.db.get_recent_media(1)
@@ -894,19 +989,21 @@ class KraiMainWindow(QMainWindow):
         if not self.play_queue:
             return
         self.queue_index = random.randint(0, len(self.play_queue) - 1) if self.shuffle_enabled else (self.queue_index + 1) % len(self.play_queue)
-        self.play_media_item(self.play_queue[self.queue_index], queue=self.play_queue)
+        self.play_media_item(self.play_queue[self.queue_index], queue=self.play_queue, prompt_resume=False)
 
     def play_previous(self):
         if not self.play_queue:
             return
         self.queue_index = (self.queue_index - 1) % len(self.play_queue)
-        self.play_media_item(self.play_queue[self.queue_index], queue=self.play_queue)
+        self.play_media_item(self.play_queue[self.queue_index], queue=self.play_queue, prompt_resume=False)
 
     def on_engine_state_changed(self, state: str):
-        play_text = "⏸" if state == "playing" else "▶"
-        self.play_pause_btn.setText(play_text)
+        icon = "pause" if state == "playing" else "play"
+        self.play_pause_btn.set_icon_name(icon)
         if getattr(self, "fullscreen_play_pause_btn", None):
-            self.fullscreen_play_pause_btn.setText(play_text)
+            self.fullscreen_play_pause_btn.set_icon_name(icon)
+        if state in ("paused", "ended"):
+            self.save_current_progress()
         if state == "ended":
             if self.repeat_mode == "one" and self.engine.current_path:
                 self.engine.load_and_play(self.engine.current_path, self.engine.current_media_info, 0)
@@ -919,11 +1016,12 @@ class KraiMainWindow(QMainWindow):
             self.seek_slider.setValue(value)
             if getattr(self, "fullscreen_seek_slider", None):
                 self.fullscreen_seek_slider.setValue(value)
+        remaining_text = f"−{format_ms(max(0, dur_ms - cur_ms))}" if dur_ms > 0 else "−00:00"
         self.cur_time_lbl.setText(format_ms(cur_ms))
-        self.tot_time_lbl.setText(format_ms(dur_ms))
+        self.tot_time_lbl.setText(remaining_text)
         if getattr(self, "fullscreen_cur_time_lbl", None):
             self.fullscreen_cur_time_lbl.setText(format_ms(cur_ms))
-            self.fullscreen_tot_time_lbl.setText(format_ms(dur_ms))
+            self.fullscreen_tot_time_lbl.setText(remaining_text)
         if abs(cur_ms - self._last_saved_pos) >= 5000 and self.engine.current_path:
             self._last_saved_pos = cur_ms
             self.db.update_playback_progress(self.engine.current_path, cur_ms, dur_ms)
@@ -932,6 +1030,13 @@ class KraiMainWindow(QMainWindow):
         self.now_title_lbl.setText(info.get("title", "Без названия"))
         self.now_sub_lbl.setText(info.get("artist", ""))
         self.video_meta_lbl.setText(f"🎬 {info.get('title', '')} {info.get('resolution', '')}")
+        self.cur_time_lbl.setText("00:00")
+        initial_duration = int(info.get("duration_ms", 0) or 0)
+        initial_remaining = f"−{format_ms(initial_duration)}"
+        self.tot_time_lbl.setText(initial_remaining)
+        if getattr(self, "fullscreen_cur_time_lbl", None):
+            self.fullscreen_cur_time_lbl.setText("00:00")
+            self.fullscreen_tot_time_lbl.setText(initial_remaining)
         self.music_title_lbl.setText(info.get("title", ""))
         self.music_artist_lbl.setText(info.get("artist", ""))
         if getattr(self, "fullscreen_title_lbl", None):
@@ -942,6 +1047,22 @@ class KraiMainWindow(QMainWindow):
         dur = self.engine.get_duration_ms()
         if dur > 0:
             self.engine.seek_ms(int((self.seek_slider.value() / 1000.0) * dur))
+
+    def _sync_mute_buttons(self, muted: bool):
+        icon = "muted" if muted else "volume"
+        self.mute_btn.set_icon_name(icon)
+        if getattr(self, "fullscreen_mute_btn", None):
+            self.fullscreen_mute_btn.set_icon_name(icon)
+
+    def handle_media_key(self, command):
+        if command == "mute":
+            self.toggle_mute()
+            return
+        value = max(0, min(125, self.vol_slider.value() + int(command)))
+        if value > 0 and self.engine.is_muted():
+            self.engine.set_mute(False)
+            self._sync_mute_buttons(False)
+        self.vol_slider.setValue(value)
 
     def on_volume_changed(self, val: int):
         self.engine.set_volume(val)
@@ -959,25 +1080,29 @@ class KraiMainWindow(QMainWindow):
         self.db.set_setting("volume", str(val))
 
     def toggle_mute(self):
-        m = not self.engine.is_muted()
-        self.engine.set_mute(m)
-        icon = "🔇" if m else "🔊"
-        self.mute_btn.setText(icon)
-        if getattr(self, "fullscreen_mute_btn", None):
-            self.fullscreen_mute_btn.setText(icon)
+        muted = not self.engine.is_muted()
+        self.engine.set_mute(muted)
+        self._sync_mute_buttons(muted)
 
     def toggle_shuffle(self):
         self.shuffle_enabled = not self.shuffle_enabled
+        self.shuffle_btn.setChecked(self.shuffle_enabled)
         self.db.set_setting("shuffle", "1" if self.shuffle_enabled else "0")
+
+    def _refresh_repeat_icon(self):
+        icon = "repeat-one" if self.repeat_mode == "one" else "repeat"
+        description = {"off": "Повтор выключен", "all": "Повтор всего списка", "one": "Повтор одного трека"}
+        self.repeat_btn.set_icon_name(icon)
+        self.repeat_btn.setToolTip(description.get(self.repeat_mode, "Режим повтора"))
+        if getattr(self, "fullscreen_repeat_btn", None):
+            self.fullscreen_repeat_btn.set_icon_name(icon)
+            self.fullscreen_repeat_btn.setToolTip(description.get(self.repeat_mode, "Режим повтора"))
 
     def cycle_repeat_mode(self):
         order = ["off", "all", "one"]
         self.repeat_mode = order[(order.index(self.repeat_mode) + 1) % 3]
         self.db.set_setting("repeat_mode", self.repeat_mode)
-        repeat_text = {"off": "🔁", "all": "🔁 Все", "one": "🔂 1"}[self.repeat_mode]
-        self.repeat_btn.setText(repeat_text)
-        if getattr(self, "fullscreen_repeat_btn", None):
-            self.fullscreen_repeat_btn.setText(repeat_text)
+        self._refresh_repeat_icon()
 
     def on_tracks_updated(self, audio_tracks: list, sub_tracks: list):
         self.audio_track_combo.blockSignals(True)
@@ -1089,7 +1214,7 @@ class KraiMainWindow(QMainWindow):
         # Reuse the same native video widget; do not create a second VLC target.
         self._window_was_maximized = self.isMaximized()
         self._video_page_layout.removeWidget(self.video_surface)
-        self._fullscreen_window = FullscreenWindow(self.exit_fullscreen)
+        self._fullscreen_window = FullscreenWindow(self.exit_fullscreen, self.handle_media_key)
         self._fullscreen_window.setWindowTitle("KRAI PLAYER — Видео")
         self._fullscreen_window.setStyleSheet("background-color: #000000;")
         self._fullscreen_window.setWindowFlag(Qt.FramelessWindowHint, True)
@@ -1148,7 +1273,7 @@ class KraiMainWindow(QMainWindow):
             return
 
         self._visualizer_layout.removeWidget(self.visualizer)
-        self._visualizer_fullscreen_window = FullscreenWindow(self.exit_visualizer_fullscreen)
+        self._visualizer_fullscreen_window = FullscreenWindow(self.exit_visualizer_fullscreen, self.handle_media_key)
         self._visualizer_fullscreen_window.setWindowTitle("KRAI PLAYER — Визуализатор")
         self._visualizer_fullscreen_window.setWindowFlag(Qt.FramelessWindowHint, True)
         self._visualizer_fullscreen_window.setStyleSheet("background-color: #080A10;")
@@ -1304,8 +1429,14 @@ class KraiMainWindow(QMainWindow):
         if paths:
             self.open_external_paths(paths)
 
+    def nativeEvent(self, eventType, message):
+        command = _native_media_volume_command(message)
+        if command is not None:
+            self.handle_media_key(command)
+            return True, 0
+        return super().nativeEvent(eventType, message)
+
     def closeEvent(self, event):
-        if self.engine.current_path:
-            self.db.update_playback_progress(self.engine.current_path, self.engine.get_position_ms(), self.engine.get_duration_ms())
+        self.save_current_progress()
         self.engine.release()
         super().closeEvent(event)

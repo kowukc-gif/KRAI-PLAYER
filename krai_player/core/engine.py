@@ -3,6 +3,7 @@ import sys
 import json
 from pathlib import Path
 from PySide6.QtCore import QObject, Signal, QTimer
+from .audio_visualizer import AudioSpectrumWorker
 
 
 def setup_vlc_environment() -> str | None:
@@ -72,7 +73,8 @@ class KraiPlaybackEngine(QObject):
         self._last_state: str = "stopped"
         self._eq_preamp: float = 0.0
         self._eq_bands: list[float] = [0.0] * 10
-        self._phase: float = 0.0
+        self._spectrum_worker: AudioSpectrumWorker | None = None
+        self._spectrum_error_reported = False
 
         self._init_vlc()
 
@@ -131,6 +133,10 @@ class KraiPlaybackEngine(QObject):
         self.current_path = os.path.normpath(file_path)
         self.current_media_info = media_info or {"file_path": self.current_path, "title": Path(file_path).stem}
         self._pending_seek_ms = max(0, int(resume_ms))
+        if self.current_media_info.get("media_type") == "audio":
+            self._start_audio_spectrum()
+        else:
+            self._set_audio_spectrum_active(False)
 
         if self.video_widget_id:
             self.set_video_output(self.video_widget_id)
@@ -214,6 +220,29 @@ class KraiPlaybackEngine(QObject):
             return
         cur = max(0, self.player.get_time())
         self.seek_ms(cur + delta_ms)
+
+    def _start_audio_spectrum(self):
+        if self._spectrum_worker is not None and self._spectrum_worker.isRunning():
+            self._spectrum_worker.set_active(True)
+            return
+        worker = AudioSpectrumWorker(self)
+        worker.spectrum_ready.connect(self.spectrum_updated.emit)
+        worker.capture_error.connect(self._on_spectrum_capture_error)
+        self._spectrum_worker = worker
+        worker.start()
+
+    def _set_audio_spectrum_active(self, active: bool):
+        # The WASAPI signal is the mixed Windows speaker output. Animate it only for audio items.
+        should_run = bool(active and self.current_media_info.get("media_type") == "audio")
+        if self._spectrum_worker is not None and self._spectrum_worker.isRunning():
+            self._spectrum_worker.set_active(should_run)
+        elif not should_run:
+            self.spectrum_updated.emit([0.015] * 32)
+
+    def _on_spectrum_capture_error(self, message: str):
+        if not self._spectrum_error_reported:
+            self._spectrum_error_reported = True
+            self.error_occurred.emit(message)
 
     def set_volume(self, volume: int):
         if self.player:
@@ -327,6 +356,7 @@ class KraiPlaybackEngine(QObject):
         if state == self.vlc.State.Playing:
             if self._last_state != "playing":
                 self._last_state = "playing"
+                self._set_audio_spectrum_active(True)
                 self.state_changed.emit("playing")
 
             dur = self.player.get_length()
@@ -340,46 +370,33 @@ class KraiPlaybackEngine(QObject):
             if dur > 0 and cur >= 0:
                 self.position_changed.emit(cur, dur)
 
-            self._emit_visualizer_frame(active=True)
-
         elif state == self.vlc.State.Paused:
             if self._last_state != "paused":
                 self._last_state = "paused"
+                self._set_audio_spectrum_active(False)
+                self.spectrum_updated.emit([0.015] * 32)
                 self.state_changed.emit("paused")
-            self._emit_visualizer_frame(active=False)
 
         elif state == self.vlc.State.Ended:
             if self._last_state != "ended":
                 self._last_state = "ended"
+                self._set_audio_spectrum_active(False)
+                self.spectrum_updated.emit([0.015] * 32)
                 self.state_changed.emit("ended")
-                self._emit_visualizer_frame(active=False)
 
         elif state == self.vlc.State.Error:
             if self._last_state != "error":
                 self._last_state = "error"
                 self.error_occurred.emit(f"Ошибка декодирования файла: {os.path.basename(self.current_path)}")
 
-    def _emit_visualizer_frame(self, active: bool):
-        import math
-        if not active or self.is_muted() or self.get_volume() == 0:
-            self.spectrum_updated.emit([0.04] * 32)
-            return
-
-        self._phase += 0.24
-        vol_factor = min(1.0, self.get_volume() / 100.0)
-        bars = []
-        for i in range(32):
-            band_idx = min(9, int(i / 3.2))
-            eq_boost = 1.0 + (self._eq_bands[band_idx] / 24.0)
-            wave1 = abs(math.sin(self._phase * (1.1 + i * 0.09) + i * 0.45))
-            wave2 = abs(math.cos(self._phase * 0.65 - i * 0.28))
-            bass_weight = 1.25 if i < 7 else (0.95 if i < 20 else 0.8)
-            val = (0.18 + 0.72 * (wave1 * 0.62 + wave2 * 0.38)) * bass_weight * eq_boost * vol_factor
-            bars.append(max(0.05, min(1.0, val)))
-        self.spectrum_updated.emit(bars)
-
     def release(self):
         self.poll_timer.stop()
+        if self._spectrum_worker is not None:
+            self._spectrum_worker.set_active(False)
+            if self._spectrum_worker.isRunning():
+                self._spectrum_worker.requestInterruption()
+                self._spectrum_worker.wait(2500)
+            self._spectrum_worker = None
         if self.player:
             self.player.stop()
             self.player.release()
