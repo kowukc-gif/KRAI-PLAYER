@@ -220,7 +220,8 @@ class MediaDatabase:
             params.extend([like, like, like, like])
 
         order_map = {
-            "added_at_desc": "added_at DESC",
+            "added_at_desc": "added_at DESC, title COLLATE NOCASE ASC",
+            "added_at_asc": "added_at ASC, title COLLATE NOCASE ASC",
             "title_asc": "title COLLATE NOCASE ASC",
             "title_desc": "title COLLATE NOCASE DESC",
             "artist_asc": "artist COLLATE NOCASE ASC, title COLLATE NOCASE ASC",
