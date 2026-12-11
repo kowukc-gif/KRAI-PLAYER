@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (
 )
 
 
-def apply_neon_glow(widget: QWidget, color: str = "#A855F7", blur: int = 24):
+def apply_neon_glow(widget: QWidget, color: str = "#C7D0DC", blur: int = 24):
     effect = QGraphicsDropShadowEffect(widget)
     effect.setBlurRadius(blur)
     effect.setColor(QColor(color))
@@ -214,7 +214,7 @@ class KraiSplashScreen(QSplashScreen):
         painter.setPen(QColor("#F4F7FB"))
         painter.setFont(QFont("Segoe UI", 28, QFont.Black))
         painter.drawText(QRectF(0, 165, 560, 44), Qt.AlignCenter, "KRAI PLAYER")
-        painter.setPen(QColor("#C084FC"))
+        painter.setPen(QColor("#C7D0DC"))
         painter.setFont(QFont("Segoe UI", 11, QFont.DemiBold))
         painter.drawText(QRectF(0, 212, 560, 28), Qt.AlignCenter, "PREMIUM GLASS EDITION  •  WINDOWS x64")
         painter.end()
