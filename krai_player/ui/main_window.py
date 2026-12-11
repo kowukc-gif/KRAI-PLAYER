@@ -4,7 +4,7 @@ import json
 import random
 import re
 import sys
-from PySide6.QtCore import Qt, QSize, QTimer, QPropertyAnimation, QEasingCurve, QAbstractNativeEventFilter, QCoreApplication
+from PySide6.QtCore import Qt, QSize, QTimer, QPropertyAnimation, QEasingCurve, QAbstractNativeEventFilter, QCoreApplication, Signal
 from PySide6.QtGui import QIcon, QPixmap, QKeySequence, QShortcut, QDragEnterEvent, QDropEvent, QCursor
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
@@ -58,6 +58,41 @@ def _natural_sort_key(value: str):
     """Sort episode names naturally (S01E2 before S01E10)."""
     parts = re.split(r"(\d+)", str(value).casefold())
     return tuple((0, int(part)) if part.isdigit() else (1, part) for part in parts)
+
+
+class MusicPlaylistWidget(QListWidget):
+    """Music playlist that accepts files and folders dragged from Explorer."""
+
+    paths_dropped = Signal(list)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setAcceptDrops(True)
+        self.setDragDropMode(QListWidget.DropOnly)
+        self.setDropIndicatorShown(False)
+
+    def dragEnterEvent(self, event: QDragEnterEvent):
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+            return
+        super().dragEnterEvent(event)
+
+    def dragMoveEvent(self, event):
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+            return
+        super().dragMoveEvent(event)
+
+    def dropEvent(self, event: QDropEvent):
+        if not event.mimeData().hasUrls():
+            super().dropEvent(event)
+            return
+        paths = [url.toLocalFile() for url in event.mimeData().urls() if url.isLocalFile()]
+        if paths:
+            self.paths_dropped.emit(paths)
+            event.acceptProposedAction()
+            return
+        event.ignore()
 
 
 class VideoSurface(QWidget):
@@ -943,10 +978,12 @@ class KraiMainWindow(QMainWindow):
         music_actions.addStretch()
         music_actions.addWidget(play_all)
         rl.addLayout(music_actions)
-        self.music_list = QListWidget()
+        self.music_list = MusicPlaylistWidget()
         self.music_list.setIconSize(QSize(62, 62))
         self.music_list.setSpacing(4)
         self.music_list.itemDoubleClicked.connect(self.on_music_item_double_clicked)
+        self.music_list.paths_dropped.connect(self.add_music_paths_to_playlist)
+        self.music_list.setToolTip("Перетащите сюда аудиофайлы или папки с музыкой")
         rl.addWidget(self.music_list, 1)
         lay.addWidget(right, 1)
         return page
@@ -1987,6 +2024,54 @@ class KraiMainWindow(QMainWindow):
         self.music_artist_lbl.setText("Добавьте новые песни")
         NeonToast(self, "Плейлист очищен — файлы на диске не удалены")
 
+    def add_music_paths_to_playlist(self, paths: list[str]):
+        """Add dropped audio files and every audio file inside dropped folders."""
+        if self._music_playlist_items is None:
+            self._music_playlist_items = [
+                self.music_list.item(i).data(Qt.UserRole)
+                for i in range(self.music_list.count())
+                if self.music_list.item(i).data(Qt.UserRole)
+            ]
+
+        audio_paths = []
+        for path in paths:
+            if os.path.isfile(path):
+                if classify_file(path) == "audio":
+                    audio_paths.append(path)
+            elif os.path.isdir(path):
+                for root, dirs, filenames in os.walk(path):
+                    dirs.sort(key=_natural_sort_key)
+                    for filename in filenames:
+                        full_path = os.path.join(root, filename)
+                        if classify_file(full_path) == "audio":
+                            audio_paths.append(full_path)
+
+        known = {
+            os.path.normcase(os.path.abspath(item.get("file_path", "")))
+            for item in self._music_playlist_items
+        }
+        added_count = 0
+        for audio_path in audio_paths:
+            try:
+                meta = extract_metadata(audio_path)
+                self.db.upsert_media(meta)
+                track = self.db.get_media_by_path(audio_path) or meta
+            except (OSError, ValueError) as exc:
+                continue
+            key = os.path.normcase(os.path.abspath(track.get("file_path", audio_path)))
+            if key not in known:
+                self._music_playlist_items.append(track)
+                known.add(key)
+                added_count += 1
+
+        self.refresh_all_views()
+        if added_count:
+            NeonToast(self, f"Добавлено песен: {added_count}")
+        elif audio_paths:
+            NeonToast(self, "Эти песни уже есть в плейлисте")
+        else:
+            NeonToast(self, "В выбранных папках не найдено аудиофайлов", is_error=True)
+
     def dialog_add_music_tracks(self):
         paths, _ = QFileDialog.getOpenFileNames(
             self,
@@ -1994,32 +2079,8 @@ class KraiMainWindow(QMainWindow):
             "",
             "Аудиофайлы (*.mp3 *.flac *.wav *.m4a *.aac *.ogg *.opus *.wma);;Все файлы (*.*)",
         )
-        if not paths:
-            return
-        if self._music_playlist_items is None:
-            self._music_playlist_items = [
-                self.music_list.item(i).data(Qt.UserRole)
-                for i in range(self.music_list.count())
-                if self.music_list.item(i).data(Qt.UserRole)
-            ]
-        known = {
-            os.path.normcase(os.path.abspath(item.get("file_path", "")))
-            for item in self._music_playlist_items
-        }
-        added_count = 0
-        for path in paths:
-            if not os.path.isfile(path) or classify_file(path) != "audio":
-                continue
-            meta = extract_metadata(path)
-            self.db.upsert_media(meta)
-            track = self.db.get_media_by_path(path) or meta
-            key = os.path.normcase(os.path.abspath(track.get("file_path", path)))
-            if key not in known:
-                self._music_playlist_items.append(track)
-                known.add(key)
-                added_count += 1
-        self.refresh_all_views()
-        NeonToast(self, f"Добавлено песен: {added_count}" if added_count else "Новые песни не добавлены")
+        if paths:
+            self.add_music_paths_to_playlist(paths)
 
     def play_next(self):
         if not self.play_queue:
