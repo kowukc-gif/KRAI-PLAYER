@@ -502,6 +502,7 @@ class KraiMainWindow(QMainWindow):
         self._last_saved_pos = 0
         self._tab_playback_state: dict[str, dict | None] = {"video": None, "music": None}
         self._current_page_key = "video"
+        self._crossfade_starting = False
 
         self.setWindowTitle("KRAI PLAYER — Premium Silver")
         self.resize(1380, 860)
@@ -834,6 +835,53 @@ class KraiMainWindow(QMainWindow):
         self.chk_autoscan.setChecked(self.db.get_setting("auto_scan_on_start", "1") == "1")
         self.chk_autoscan.toggled.connect(lambda v: self.db.set_setting("auto_scan_on_start", "1" if v else "0"))
         pl.addWidget(self.chk_autoscan)
+
+        crossfade_enabled = self.db.get_setting("crossfade_enabled", "0") == "1"
+        crossfade_row = QHBoxLayout()
+        self.crossfade_icon_btn = PremiumIconButton("crossfade")
+        self.crossfade_icon_btn.setProperty("class", "TransportBtn")
+        self.crossfade_icon_btn.setFixedSize(44, 44)
+        self.crossfade_icon_btn.setCheckable(True)
+        self.crossfade_icon_btn.setChecked(crossfade_enabled)
+        self.crossfade_icon_btn.setToolTip("Включить или выключить Crossfade")
+        crossfade_row.addWidget(self.crossfade_icon_btn)
+
+        self.chk_crossfade = QCheckBox("Плавный переход между песнями")
+        self.chk_crossfade.setChecked(crossfade_enabled)
+        self.chk_crossfade.setToolTip(
+            "Следующая песня начнёт звучать до завершения текущей — с наложением двух треков."
+        )
+        self.chk_crossfade.toggled.connect(self.on_crossfade_enabled_changed)
+        self.crossfade_icon_btn.clicked.connect(
+            lambda checked: self.chk_crossfade.setChecked(checked)
+        )
+        crossfade_row.addWidget(self.chk_crossfade)
+        crossfade_row.addStretch()
+        pl.addLayout(crossfade_row)
+
+        crossfade_duration_row = QHBoxLayout()
+        crossfade_duration_row.addWidget(QLabel("Длительность перехода:"))
+        self.crossfade_duration_slider = QSlider(Qt.Horizontal)
+        self.crossfade_duration_slider.setRange(1, 12)
+        self.crossfade_duration_slider.setFixedWidth(220)
+        saved_crossfade_duration = int(self.db.get_setting("crossfade_duration", "4"))
+        saved_crossfade_duration = max(1, min(12, saved_crossfade_duration))
+        self.crossfade_duration_slider.setValue(saved_crossfade_duration)
+        self.crossfade_duration_slider.setEnabled(crossfade_enabled)
+        self.crossfade_duration_lbl = QLabel(f"{saved_crossfade_duration} сек.")
+        self.crossfade_duration_slider.valueChanged.connect(
+            self.on_crossfade_duration_changed
+        )
+        crossfade_duration_row.addWidget(self.crossfade_duration_slider)
+        crossfade_duration_row.addWidget(self.crossfade_duration_lbl)
+        crossfade_duration_row.addStretch()
+        pl.addLayout(crossfade_duration_row)
+
+        crossfade_hint = QLabel(
+            "Треки накладываются друг на друга: один плавно затихает, второй набирает громкость."
+        )
+        crossfade_hint.setStyleSheet("color: #AEBBC6; font-size: 11px;")
+        pl.addWidget(crossfade_hint)
 
         sc_row = QHBoxLayout()
         sc_row.addWidget(QLabel("Масштабирование интерфейса:"))
@@ -1333,6 +1381,16 @@ class KraiMainWindow(QMainWindow):
         QShortcut(QKeySequence("F"), self, activated=self.toggle_fullscreen)
         QShortcut(QKeySequence(Qt.Key_Escape), self, activated=self.exit_fullscreen)
 
+    def on_crossfade_enabled_changed(self, enabled: bool):
+        self.db.set_setting("crossfade_enabled", "1" if enabled else "0")
+        self.crossfade_duration_slider.setEnabled(bool(enabled))
+        self.crossfade_icon_btn.setChecked(bool(enabled))
+
+    def on_crossfade_duration_changed(self, seconds: int):
+        seconds = max(1, min(12, int(seconds)))
+        self.crossfade_duration_lbl.setText(f"{seconds} сек.")
+        self.db.set_setting("crossfade_duration", str(seconds))
+
     def apply_ui_scale(self, *_):
         """Apply and persist the selected interface scale."""
         try:
@@ -1616,9 +1674,23 @@ class KraiMainWindow(QMainWindow):
                 break
 
         self._last_saved_pos = resume_ms
+        crossfade_started = False
         if target_tab == "video":
             self.engine.set_video_output(int(self.video_surface.winId()))
-        self.engine.load_and_play(target_path, db_item, resume_ms=resume_ms)
+        elif (
+            self.db.get_setting("crossfade_enabled", "0") == "1"
+            and self.engine.current_media_info.get("media_type") == "audio"
+        ):
+            crossfade_seconds = int(self.db.get_setting("crossfade_duration", "4"))
+            crossfade_started = self.engine.crossfade_to(
+                target_path,
+                db_item,
+                resume_ms=resume_ms,
+                duration_ms=crossfade_seconds * 1000,
+            )
+        self._crossfade_starting = bool(crossfade_started)
+        if not crossfade_started:
+            self.engine.load_and_play(target_path, db_item, resume_ms=resume_ms)
         self.db.mark_played(target_path)
 
     def play_all_music(self):
@@ -1677,7 +1749,11 @@ class KraiMainWindow(QMainWindow):
     def play_next(self):
         if not self.play_queue:
             return
-        self.queue_index = random.randint(0, len(self.play_queue) - 1) if self.shuffle_enabled else (self.queue_index + 1) % len(self.play_queue)
+        if self.shuffle_enabled and len(self.play_queue) > 1:
+            candidates = [i for i in range(len(self.play_queue)) if i != self.queue_index]
+            self.queue_index = random.choice(candidates)
+        else:
+            self.queue_index = (self.queue_index + 1) % len(self.play_queue)
         self.play_media_item(self.play_queue[self.queue_index], queue=self.play_queue, prompt_resume=False)
 
     def play_previous(self):
@@ -1693,7 +1769,7 @@ class KraiMainWindow(QMainWindow):
             self.fullscreen_play_pause_btn.set_icon_name(icon)
         if state in ("paused", "ended"):
             self.save_current_progress()
-        if state == "ended":
+        if state == "ended" and not self.engine.crossfade_active:
             if self.repeat_mode == "one" and self.engine.current_path:
                 self.engine.load_and_play(self.engine.current_path, self.engine.current_media_info, 0)
             elif self.repeat_mode == "all" or self.queue_index + 1 < len(self.play_queue):
@@ -1711,6 +1787,28 @@ class KraiMainWindow(QMainWindow):
         if getattr(self, "fullscreen_cur_time_lbl", None):
             self.fullscreen_cur_time_lbl.setText(format_ms(cur_ms))
             self.fullscreen_tot_time_lbl.setText(remaining_text)
+        if (
+            dur_ms > 0
+            and 0 < dur_ms - cur_ms
+            and not self._crossfade_starting
+            and not self.engine.crossfade_active
+            and self.db.get_setting("crossfade_enabled", "0") == "1"
+            and self.repeat_mode != "one"
+            and (self.engine.current_media_info or {}).get("media_type") == "audio"
+        ):
+            has_next = (
+                self.repeat_mode == "all"
+                or (self.shuffle_enabled and len(self.play_queue) > 1)
+                or self.queue_index + 1 < len(self.play_queue)
+            )
+            fade_ms = max(
+                1000,
+                int(self.db.get_setting("crossfade_duration", "4")) * 1000,
+            )
+            if has_next and dur_ms - cur_ms <= fade_ms:
+                self._crossfade_starting = True
+                self.play_next()
+
         if abs(cur_ms - self._last_saved_pos) >= 5000 and self.engine.current_path:
             self._last_saved_pos = cur_ms
             self.db.update_playback_progress(self.engine.current_path, cur_ms, dur_ms)
@@ -1728,6 +1826,7 @@ class KraiMainWindow(QMainWindow):
             self.fullscreen_tot_time_lbl.setText(initial_remaining)
         self.music_title_lbl.setText(info.get("title", ""))
         self.music_artist_lbl.setText(info.get("artist", ""))
+        self._crossfade_starting = False
         if getattr(self, "fullscreen_title_lbl", None):
             self.fullscreen_title_lbl.setText(info.get("title", "KRAI PLAYER"))
 

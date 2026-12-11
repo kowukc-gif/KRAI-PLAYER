@@ -1,6 +1,7 @@
 import os
 import sys
 import json
+import math
 from pathlib import Path
 from PySide6.QtCore import QObject, Signal, QTimer
 from .audio_visualizer import AudioSpectrumWorker
@@ -76,6 +77,16 @@ class KraiPlaybackEngine(QObject):
         self._eq_bands: list[float] = [0.0] * 10
         self._spectrum_worker: AudioSpectrumWorker | None = None
         self._spectrum_error_reported = False
+        self._volume = 80
+        self._crossfade_player = None
+        self._crossfade_target_path = ""
+        self._crossfade_target_info = {}
+        self._crossfade_resume_ms = 0
+        self._crossfade_duration_ms = 0
+        self._crossfade_elapsed_ms = 0
+        self._crossfade_timer = QTimer(self)
+        self._crossfade_timer.setInterval(40)
+        self._crossfade_timer.timeout.connect(self._tick_crossfade)
 
         self._init_vlc()
 
@@ -123,7 +134,156 @@ class KraiPlaybackEngine(QObject):
             else:
                 self.player.set_xwindow(int(win_id))
 
+    @property
+    def crossfade_active(self) -> bool:
+        return self._crossfade_player is not None
+
+    def _cancel_crossfade(self):
+        self._crossfade_timer.stop()
+        incoming = self._crossfade_player
+        self._crossfade_player = None
+        self._crossfade_target_path = ""
+        self._crossfade_target_info = {}
+        self._crossfade_resume_ms = 0
+        self._crossfade_duration_ms = 0
+        self._crossfade_elapsed_ms = 0
+        if incoming is not None:
+            try:
+                incoming.stop()
+            except Exception:
+                pass
+            try:
+                incoming.release()
+            except Exception:
+                pass
+        if self.player is not None:
+            try:
+                self.player.audio_set_volume(self._volume)
+            except Exception:
+                pass
+
+    def crossfade_to(
+        self,
+        file_path: str,
+        media_info: dict | None = None,
+        resume_ms: int = 0,
+        duration_ms: int = 4000,
+    ) -> bool:
+        """Overlap two audio-only VLC players and equal-power fade between them."""
+        if (
+            self.player is None
+            or self.instance is None
+            or self.vlc is None
+            or not os.path.isfile(file_path)
+            or (self.current_media_info or {}).get("media_type") != "audio"
+            or (media_info or {}).get("media_type") != "audio"
+            or self._last_state != "playing"
+            or self.player.get_state() != self.vlc.State.Playing
+        ):
+            return False
+
+        self._cancel_crossfade()
+        incoming = None
+        try:
+            incoming = self.instance.media_player_new()
+            incoming.video_set_mouse_input(False)
+            incoming.video_set_key_input(False)
+            incoming.set_media(self.instance.media_new(os.path.normpath(file_path)))
+            incoming.audio_set_volume(0)
+            if self.equalizer is not None:
+                incoming.set_equalizer(self.equalizer)
+            result = incoming.play()
+            if result == -1:
+                incoming.release()
+                return False
+        except Exception as exc:
+            if incoming is not None:
+                try:
+                    incoming.stop()
+                    incoming.release()
+                except Exception:
+                    pass
+            self.error_occurred.emit(f"Не удалось подготовить плавный переход: {exc}")
+            return False
+
+        self._crossfade_player = incoming
+        self._crossfade_target_path = os.path.normpath(file_path)
+        self._crossfade_target_info = media_info or {
+            "file_path": self._crossfade_target_path,
+            "title": Path(file_path).stem,
+            "media_type": "audio",
+        }
+        self._crossfade_resume_ms = max(0, int(resume_ms))
+        self._crossfade_duration_ms = max(600, int(duration_ms))
+        self._crossfade_elapsed_ms = 0
+        self._crossfade_timer.start()
+        return True
+
+    def _apply_crossfade_levels(self, progress: float):
+        progress = max(0.0, min(1.0, float(progress)))
+        old_level = int(round(self._volume * math.cos(progress * math.pi / 2)))
+        new_level = int(round(self._volume * math.sin(progress * math.pi / 2)))
+        if self.player is not None:
+            self.player.audio_set_volume(old_level)
+        if self._crossfade_player is not None:
+            self._crossfade_player.audio_set_volume(new_level)
+
+    def _tick_crossfade(self):
+        incoming = self._crossfade_player
+        if incoming is None or self.vlc is None:
+            self._crossfade_timer.stop()
+            return
+        try:
+            incoming_state = incoming.get_state()
+            if incoming_state == self.vlc.State.Error:
+                failed_path = self._crossfade_target_path
+                self._cancel_crossfade()
+                self.error_occurred.emit(
+                    f"Не удалось воспроизвести следующий трек: {os.path.basename(failed_path)}"
+                )
+                return
+            if incoming_state != self.vlc.State.Playing:
+                return
+
+            self._crossfade_elapsed_ms += self._crossfade_timer.interval()
+            progress = min(
+                1.0,
+                self._crossfade_elapsed_ms / max(1, self._crossfade_duration_ms),
+            )
+            self._apply_crossfade_levels(progress)
+            if progress < 1.0:
+                return
+
+            outgoing = self.player
+            self._crossfade_timer.stop()
+            self.player = incoming
+            self.current_path = self._crossfade_target_path
+            self.current_media_info = self._crossfade_target_info
+            self._pending_seek_ms = self._crossfade_resume_ms
+            self._pending_start_paused = False
+            self._crossfade_player = None
+            self._crossfade_target_path = ""
+            self._crossfade_target_info = {}
+            self._crossfade_resume_ms = 0
+            self._crossfade_duration_ms = 0
+            self._crossfade_elapsed_ms = 0
+            self.player.audio_set_volume(self._volume)
+            if outgoing is not None:
+                try:
+                    outgoing.stop()
+                    outgoing.release()
+                except Exception:
+                    pass
+            self._last_state = "playing"
+            self._set_audio_spectrum_active(True)
+            self.media_loaded.emit(self.current_media_info)
+            self.state_changed.emit("playing")
+        except Exception as exc:
+            self._cancel_crossfade()
+            self.error_occurred.emit(f"Ошибка плавного перехода между треками: {exc}")
+
     def load_and_play(self, file_path: str, media_info: dict | None = None, resume_ms: int = 0, start_paused: bool = False):
+        self._cancel_crossfade()
         if self.player is None or self.instance is None:
             self.error_occurred.emit("Движок воспроизведения не инициализирован.")
             return
@@ -181,6 +341,8 @@ class KraiPlaybackEngine(QObject):
         state = self.player.get_state()
         if state == self.vlc.State.Playing:
             self.player.pause()
+            if self._crossfade_player is not None:
+                self._crossfade_player.pause()
             self._last_state = "paused"
             self._set_audio_spectrum_active(False)
             self.spectrum_updated.emit([0.015] * 32)
@@ -190,6 +352,8 @@ class KraiPlaybackEngine(QObject):
                 self.load_and_play(self.current_path, self.current_media_info, 0)
             else:
                 self.player.play()
+                if self._crossfade_player is not None:
+                    self._crossfade_player.play()
                 self._last_state = "playing"
                 self._set_audio_spectrum_active(True)
                 self.state_changed.emit("playing")
@@ -202,6 +366,8 @@ class KraiPlaybackEngine(QObject):
         if self.player and (self.player.is_playing() or self._last_state == "playing"):
             self._pending_start_paused = False
             self.player.pause()
+            if self._crossfade_player is not None:
+                self._crossfade_player.pause()
             self._last_state = "paused"
             self._set_audio_spectrum_active(False)
             self.spectrum_updated.emit([0.015] * 32)
@@ -211,11 +377,14 @@ class KraiPlaybackEngine(QObject):
         if self.player and not self.player.is_playing():
             self._pending_start_paused = False
             self.player.play()
+            if self._crossfade_player is not None:
+                self._crossfade_player.play()
             self._last_state = "playing"
             self._set_audio_spectrum_active(True)
             self.state_changed.emit("playing")
 
     def stop(self):
+        self._cancel_crossfade()
         if self.player:
             self._pending_start_paused = False
             self.player.stop()
@@ -226,6 +395,7 @@ class KraiPlaybackEngine(QObject):
             self.position_changed.emit(0, 0)
 
     def seek_ms(self, target_ms: int):
+        self._cancel_crossfade()
         if not self.player:
             return
         dur = self.player.get_length()
@@ -264,18 +434,21 @@ class KraiPlaybackEngine(QObject):
             self.error_occurred.emit(message)
 
     def set_volume(self, volume: int):
-        if self.player:
-            self.player.audio_set_volume(max(0, min(150, int(volume))))
+        self._volume = max(0, min(150, int(volume)))
+        if self._crossfade_player is not None:
+            progress = self._crossfade_elapsed_ms / max(1, self._crossfade_duration_ms)
+            self._apply_crossfade_levels(progress)
+        elif self.player:
+            self.player.audio_set_volume(self._volume)
 
     def get_volume(self) -> int:
-        if self.player:
-            v = self.player.audio_get_volume()
-            return v if v >= 0 else 80
-        return 80
+        return self._volume
 
     def set_mute(self, muted: bool):
         if self.player:
             self.player.audio_set_mute(bool(muted))
+        if self._crossfade_player is not None:
+            self._crossfade_player.audio_set_mute(bool(muted))
 
     def is_muted(self) -> bool:
         return bool(self.player.audio_get_mute()) if self.player else False
@@ -283,6 +456,8 @@ class KraiPlaybackEngine(QObject):
     def set_rate(self, rate: float):
         if self.player:
             self.player.set_rate(max(0.25, min(3.0, float(rate))))
+        if self._crossfade_player is not None:
+            self._crossfade_player.set_rate(max(0.25, min(3.0, float(rate))))
 
     def get_rate(self) -> float:
         return float(self.player.get_rate()) if self.player else 1.0
@@ -352,6 +527,8 @@ class KraiPlaybackEngine(QObject):
             for idx, gain in enumerate(self._eq_bands):
                 self.vlc.libvlc_audio_equalizer_set_amp_at_index(self.equalizer, gain, idx)
             self.player.set_equalizer(self.equalizer)
+            if self._crossfade_player is not None:
+                self._crossfade_player.set_equalizer(self.equalizer)
         except Exception:
             pass
 
@@ -422,6 +599,7 @@ class KraiPlaybackEngine(QObject):
 
     def release(self):
         self.poll_timer.stop()
+        self._cancel_crossfade()
         if self._spectrum_worker is not None:
             self._spectrum_worker.set_active(False)
             if self._spectrum_worker.isRunning():

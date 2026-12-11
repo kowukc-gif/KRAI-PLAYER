@@ -140,6 +140,19 @@ class PremiumIconButton(QPushButton):
             path2.moveTo(cx - scale, cy + scale * 0.62)
             path2.cubicTo(cx - scale * 0.10, cy + scale * 0.62, cx - scale * 0.08, cy - scale * 0.62, cx + scale, cy - scale * 0.62)
             painter.drawPath(path2)
+        elif self.icon_name == "crossfade":
+            painter.drawLine(
+                QPointF(cx - scale * 0.92, cy - scale * 0.62),
+                QPointF(cx + scale * 0.72, cy + scale * 0.62),
+            )
+            painter.drawLine(
+                QPointF(cx - scale * 0.92, cy + scale * 0.62),
+                QPointF(cx + scale * 0.72, cy - scale * 0.62),
+            )
+            for direction, y in ((1, 1), (1, -1)):
+                tip = QPointF(cx + scale * 0.92, cy + scale * 0.62 * y)
+                painter.drawLine(tip, QPointF(tip.x() - scale * 0.38, tip.y()))
+                painter.drawLine(tip, QPointF(tip.x(), tip.y() - scale * 0.38 * y))
         elif self.icon_name in ("volume", "muted"):
             triangle([
                 QPointF(cx - scale * 0.96, cy - scale * 0.35),
