@@ -54,7 +54,11 @@ class WinampMiniPlayer(QWidget):
         nxt = QPushButton("⏭")
         nxt.clicked.connect(main_window.play_next)
         controls.addWidget(nxt)
-        self.time_label = QLabel("00:00 / 00:00")
+        self.time_label = QPushButton("00:00 / 00:00")
+        self.time_label.setFlat(True)
+        self.time_label.setCursor(Qt.PointingHandCursor)
+        self.time_label.setToolTip("Нажмите, чтобы переключить прошедшее и оставшееся время")
+        self.time_label.clicked.connect(main_window.toggle_time_display)
         controls.addWidget(self.time_label)
         layout.addLayout(controls)
         self.seek = QSlider(Qt.Horizontal)
@@ -75,7 +79,7 @@ class WinampMiniPlayer(QWidget):
     def update_position(self, current_ms, duration_ms):
         if not self._seeking and duration_ms > 0:
             self.seek.setValue(int(current_ms * 1000 / duration_ms))
-        self.time_label.setText(f"{format_ms(current_ms)} / {format_ms(duration_ms)}")
+        self.time_label.setText(self.main_window.format_time_display(current_ms, duration_ms))
 
     def seek_to_position(self):
         self._seeking = False
@@ -135,6 +139,7 @@ class KraiMainWindow(QMainWindow):
         self._is_fullscreen = False
         self._last_saved_pos = 0
         self._mini_player: WinampMiniPlayer | None = None
+        self._show_remaining_time = False
         self._closing = False
 
         self.setWindowTitle("KRAI PLAYER — Black Neon Edition")
@@ -622,7 +627,11 @@ class KraiMainWindow(QMainWindow):
         mid.addLayout(btns)
 
         seek = QHBoxLayout()
-        self.cur_time_lbl = QLabel("00:00")
+        self.cur_time_lbl = QPushButton("00:00")
+        self.cur_time_lbl.setFlat(True)
+        self.cur_time_lbl.setCursor(Qt.PointingHandCursor)
+        self.cur_time_lbl.setToolTip("Нажмите, чтобы показать оставшееся время")
+        self.cur_time_lbl.clicked.connect(self.toggle_time_display)
         self.seek_slider = QSlider(Qt.Horizontal)
         self.seek_slider.setRange(0, 1000)
         self.seek_slider.sliderPressed.connect(lambda: setattr(self, "_is_seeking", True))
@@ -854,10 +863,23 @@ class KraiMainWindow(QMainWindow):
             elif self.repeat_mode == "all" or self.queue_index + 1 < len(self.play_queue):
                 self.play_next()
 
+    def format_time_display(self, cur_ms: int, dur_ms: int) -> str:
+        if self._show_remaining_time and dur_ms > 0:
+            return "-" + format_ms(max(0, dur_ms - cur_ms))
+        return format_ms(cur_ms)
+
+    def toggle_time_display(self):
+        self._show_remaining_time = not self._show_remaining_time
+        current = self.engine.get_position_ms()
+        duration = self.engine.get_duration_ms()
+        self.cur_time_lbl.setText(self.format_time_display(current, duration))
+        if self._mini_player:
+            self._mini_player.update_position(current, duration)
+
     def on_engine_position_changed(self, cur_ms: int, dur_ms: int):
         if not self._is_seeking and dur_ms > 0:
             self.seek_slider.setValue(int((cur_ms / dur_ms) * 1000))
-        self.cur_time_lbl.setText(format_ms(cur_ms))
+        self.cur_time_lbl.setText(self.format_time_display(cur_ms, dur_ms))
         self.tot_time_lbl.setText(format_ms(dur_ms))
         if abs(cur_ms - self._last_saved_pos) >= 5000 and self.engine.current_path:
             self._last_saved_pos = cur_ms
