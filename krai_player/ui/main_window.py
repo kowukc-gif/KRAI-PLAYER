@@ -91,7 +91,8 @@ class WinampMiniPlayer(QWidget):
 
     def closeEvent(self, event):
         event.accept()
-        self.main_window.showNormal()
+        if not getattr(self.main_window, "_closing", False):
+            self.main_window.showNormal()
 
 
 class FullscreenVideoSurface(QWidget):
@@ -134,6 +135,7 @@ class KraiMainWindow(QMainWindow):
         self._is_fullscreen = False
         self._last_saved_pos = 0
         self._mini_player: WinampMiniPlayer | None = None
+        self._closing = False
 
         self.setWindowTitle("KRAI PLAYER — Black Neon Edition")
         self.resize(1380, 860)
@@ -1122,6 +1124,7 @@ class KraiMainWindow(QMainWindow):
             self.open_external_paths(paths)
 
     def closeEvent(self, event):
+        self._closing = True
         if self.engine.current_path:
             self.db.update_playback_progress(self.engine.current_path, self.engine.get_position_ms(), self.engine.get_duration_ms())
         if self._mini_player:
