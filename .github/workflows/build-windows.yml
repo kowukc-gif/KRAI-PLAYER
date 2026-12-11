@@ -26,6 +26,10 @@ jobs:
         shell: pwsh
         run: python -m compileall -q .
 
+      - name: Install runtime dependencies for import smoke test
+        shell: pwsh
+        run: python -m pip install --disable-pip-version-check -r requirements.txt
+
       - name: Verify critical application imports
         shell: pwsh
         run: python -c "from krai_player.ui.main_window import KraiMainWindow; from krai_player.core.engine import KraiPlaybackEngine; print('KRAI PLAYER imports OK')"
