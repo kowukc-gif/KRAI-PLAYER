@@ -14,3 +14,14 @@
 - Для сборки требуется интернет на стороне GitHub Actions.
 - Этот проектный ZIP — ещё не готовый EXE. Сам EXE появляется как Artifact после успешной облачной сборки.
 - Архив предназначен для 64-разрядной Windows 11.
+
+
+## Player upgrade preview
+
+The `feature/player-ui-upgrade` branch contains an in-progress UI and playback update:
+- Three selectable color themes: Black Neon, Ocean Neon and Crimson Neon.
+- Additional 10-band equalizer presets.
+- Expanded recognized audio and video file extensions (actual playback depends on the bundled LibVLC codecs).
+- Fullscreen video surface and improved button contrast; fullscreen playback still requires Windows runtime testing.
+
+This preview is not yet a stable release. Use the installer artifact from the latest successful workflow run for this branch only after checking its commit and testing playback.
