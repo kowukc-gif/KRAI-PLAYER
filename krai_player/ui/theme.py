@@ -84,15 +84,15 @@ QMainWindow, QWidget#CentralRoot {{
     font-family: "Segoe UI Variable", "Segoe UI", "Arial", sans-serif;
     font-size: 13px;
 }}
-QDialog, QMessageBox { background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #252C36,stop:1 #11161E); color: #F5F7FA; }
-QGroupBox { color:#E8EDF4; font-weight:700; border:1px solid rgba(220,230,242,0.17); border-top:1px solid rgba(255,255,255,0.27); border-radius:15px; margin-top:13px; padding:14px 10px 10px; }
-QGroupBox::title { subcontrol-origin:margin; left:14px; padding:0 7px; color:#DCE4EF; }
-QTabWidget::pane { background:rgba(18,23,31,0.94); border:1px solid rgba(220,230,242,0.18); border-radius:13px; }
-QTabBar::tab { color:#AEB9C8; background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #303946,stop:1 #1B222C); border:1px solid rgba(255,255,255,0.12); padding:9px 17px; margin-right:4px; border-top-left-radius:10px; border-top-right-radius:10px; }
-QTabBar::tab:selected { color:#FFFFFF; background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #687586,stop:1 #303B49); border-color:{p['accent_bright']}; }
-QToolButton { color:#E9EEF5; background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #505B69,stop:0.5 #303A47,stop:1 #1B232E); border:1px solid rgba(255,255,255,0.22); border-top:1px solid rgba(255,255,255,0.48); border-radius:10px; padding:7px 11px; }
-QToolButton:hover { border-color:{p['accent_bright']}; background:#596777; }
-QToolButton:pressed { background:#151B24; }
+QDialog, QMessageBox {{ background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #252C36,stop:1 #11161E); color: #F5F7FA; }}
+QGroupBox {{ color:#E8EDF4; font-weight:700; border:1px solid rgba(220,230,242,0.17); border-top:1px solid rgba(255,255,255,0.27); border-radius:15px; margin-top:13px; padding:14px 10px 10px; }}
+QGroupBox::title {{ subcontrol-origin:margin; left:14px; padding:0 7px; color:#DCE4EF; }}
+QTabWidget::pane {{ background:rgba(18,23,31,0.94); border:1px solid rgba(220,230,242,0.18); border-radius:13px; }}
+QTabBar::tab {{ color:#AEB9C8; background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #303946,stop:1 #1B222C); border:1px solid rgba(255,255,255,0.12); padding:9px 17px; margin-right:4px; border-top-left-radius:10px; border-top-right-radius:10px; }}
+QTabBar::tab:selected {{ color:#FFFFFF; background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #687586,stop:1 #303B49); border-color:{p['accent_bright']}; }}
+QToolButton {{ color:#E9EEF5; background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #505B69,stop:0.5 #303A47,stop:1 #1B232E); border:1px solid rgba(255,255,255,0.22); border-top:1px solid rgba(255,255,255,0.48); border-radius:10px; padding:7px 11px; }}
+QToolButton:hover {{ border-color:{p['accent_bright']}; background:#596777; }}
+QToolButton:pressed {{ background:#151B24; }}
 QWidget {{ selection-background-color: {p['selection']}; selection-color: #FFFFFF; }}
 QFrame#Sidebar {{
     background: qlineargradient(x1:0,y1:0,x2:1,y2:0,
