@@ -251,6 +251,11 @@ class FullscreenWindow(QWidget):
         self._volume_osd_bar.setValue(80)
         self._volume_osd_bar.setTextVisible(False)
         layout.addWidget(self._volume_osd_bar)
+        self._volume_bar_animation = QPropertyAnimation(
+            self._volume_osd_bar, b"value", self
+        )
+        self._volume_bar_animation.setDuration(240)
+        self._volume_bar_animation.setEasingCurve(QEasingCurve.OutCubic)
 
         self._volume_osd_effect = QGraphicsOpacityEffect(self._volume_osd)
         self._volume_osd_effect.setOpacity(0.0)
@@ -265,7 +270,7 @@ class FullscreenWindow(QWidget):
         self._volume_osd.hide()
 
     def _position_volume_osd(self):
-        if not self._volume_osd:
+        if not getattr(self, "_volume_osd", None):
             return
         x = max(12, (self.width() - self._volume_osd.width()) // 2)
         y = max(24, self.height() - self.CONTROLS_HEIGHT - self._volume_osd.height() - 24)
@@ -275,7 +280,10 @@ class FullscreenWindow(QWidget):
         value = max(0, min(125, int(value)))
         self._volume_osd_title.setText("ЗВУК ВЫКЛЮЧЕН" if muted else "ГРОМКОСТЬ")
         self._volume_osd_value.setText("OFF" if muted else f"{value}%")
-        self._volume_osd_bar.setValue(0 if muted else value)
+        self._volume_bar_animation.stop()
+        self._volume_bar_animation.setStartValue(self._volume_osd_bar.value())
+        self._volume_bar_animation.setEndValue(0 if muted else value)
+        self._volume_bar_animation.start()
         self._position_volume_osd()
         self._volume_osd_hiding = False
         self._volume_osd_hide_timer.start(1050)
