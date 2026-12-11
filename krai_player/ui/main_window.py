@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
 from ..core.database import MediaDatabase
 from ..core.metadata import extract_metadata, classify_file, LibraryScannerWorker
 from ..core.engine import KraiPlaybackEngine, EQ_PRESETS
-from .theme import BLACK_NEON_QSS, THEME_NAMES, get_theme_stylesheet, normalize_theme_name
+from .theme import BLACK_NEON_QSS, THEME_NAMES, get_theme_stylesheet, get_theme_palette, normalize_theme_name
 from .widgets import apply_neon_glow, format_ms, NeonVisualizerWidget, MediaPosterCard, NeonToast
 
 
@@ -158,6 +158,7 @@ class KraiMainWindow(QMainWindow):
         self.setStyleSheet(get_theme_stylesheet(saved_theme))
 
         self._build_ui()
+        self.visualizer.set_accent_color(get_theme_palette(saved_theme)["accent"])
         self._connect_signals()
         self._setup_shortcuts()
         self._restore_saved_settings()
@@ -887,6 +888,8 @@ class KraiMainWindow(QMainWindow):
     def on_theme_changed(self, _index: int = -1):
         theme_name = normalize_theme_name(self.theme_combo.currentData())
         self.setStyleSheet(get_theme_stylesheet(theme_name))
+        if hasattr(self, "visualizer"):
+            self.visualizer.set_accent_color(get_theme_palette(theme_name)["accent"])
         self.db.set_setting("theme", theme_name)
 
     def switch_page(self, key: str):
