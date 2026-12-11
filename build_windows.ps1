@@ -140,6 +140,85 @@ try {
     & $PythonExe -m pip install --disable-pip-version-check -r (Join-Path $Root "requirements.txt")
     if ($LASTEXITCODE -ne 0) { throw "Installing project requirements failed." }
 
+    Write-Host "Building a KRAI-specific PyInstaller bootloader with RTSS compatibility export..." -ForegroundColor Yellow
+    # RTSS normally injects its OSD into detected graphics applications. KRAI PLAYER is a media player,
+    # so mark this executable as RTSS-hook-incompatible without changing RTSS settings or other applications.
+    # This export is read from the EXE itself; setting a Python environment variable is too late/unreliable.
+    & $PythonExe -m pip install --disable-pip-version-check pefile
+    if ($LASTEXITCODE -ne 0) { throw "Installing the PE verification helper failed." }
+
+    $PyInstallerVersion = & $PythonExe -c "import PyInstaller; print(PyInstaller.__version__)"
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($PyInstallerVersion)) {
+        throw "Could not determine the installed PyInstaller version."
+    }
+    $PyInstallerSourceDir = Join-Path $Tools "pyinstaller-rtss-source"
+    if (Test-Path $PyInstallerSourceDir) { Remove-Item $PyInstallerSourceDir -Recurse -Force }
+    New-Item -ItemType Directory -Force -Path $PyInstallerSourceDir | Out-Null
+    & $PythonExe -m pip download --disable-pip-version-check --no-deps --no-binary=:all: --dest $PyInstallerSourceDir "PyInstaller==$PyInstallerVersion"
+    if ($LASTEXITCODE -ne 0) { throw "Could not download the matching PyInstaller source archive." }
+
+    $PyInstallerArchive = Get-ChildItem -Path $PyInstallerSourceDir -Filter "pyinstaller-*.tar.gz" | Select-Object -First 1
+    if (!$PyInstallerArchive) { throw "The PyInstaller source archive was not found." }
+    $PyInstallerExtractDir = Join-Path $PyInstallerSourceDir "source"
+    New-Item -ItemType Directory -Force -Path $PyInstallerExtractDir | Out-Null
+    & tar.exe -xzf $PyInstallerArchive.FullName -C $PyInstallerExtractDir
+    if ($LASTEXITCODE -ne 0) { throw "Could not extract the PyInstaller source archive." }
+
+    $PyInstallerSource = Get-ChildItem -Path $PyInstallerExtractDir -Directory |
+        Where-Object { Test-Path (Join-Path $_.FullName "bootloader\src\main.c") } |
+        Select-Object -First 1
+    if (!$PyInstallerSource) { throw "PyInstaller bootloader source was not found in the source archive." }
+
+    $BootloaderMain = Join-Path $PyInstallerSource.FullName "bootloader\src\main.c"
+    $BootloaderSourceText = [System.IO.File]::ReadAllText($BootloaderMain)
+    if ($BootloaderSourceText -notmatch "RTSSHooksCompatibility") {
+        $BootloaderInclude = '#include "pyi_main.h"'
+        if (!$BootloaderSourceText.Contains($BootloaderInclude)) {
+            throw "Could not locate the PyInstaller bootloader insertion point."
+        }
+        $BootloaderExport = @'
+#include "pyi_main.h"
+
+#if defined(_WIN32)
+__declspec(dllexport) DWORD RTSSHooksCompatibility = 0x00000000;
+#endif
+'@
+        $BootloaderSourceText = $BootloaderSourceText.Replace($BootloaderInclude, $BootloaderExport.TrimEnd())
+        [System.IO.File]::WriteAllText($BootloaderMain, $BootloaderSourceText, [System.Text.UTF8Encoding]::new($false))
+    }
+
+    $VsWhere = Join-Path $env:ProgramFiles(x86) "Microsoft Visual Studio\Installer\vswhere.exe"
+    if (!(Test-Path $VsWhere)) { throw "Visual Studio C++ Build Tools are required to build the RTSS-compatible bootloader." }
+    $VsInstall = & $VsWhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($VsInstall)) {
+        throw "Visual Studio x64 C++ Build Tools were not found."
+    }
+    $VsDevCmd = Join-Path $VsInstall "Common7\Tools\VsDevCmd.bat"
+    if (!(Test-Path $VsDevCmd)) { throw "VsDevCmd.bat was not found in the Visual Studio installation." }
+
+    $BootloaderBuildCmd = Join-Path $PyInstallerSource.FullName "build_rtss_bootloader.cmd"
+    $BootloaderBuildText = @"
+@echo off
+call "$VsDevCmd" -no_logo -arch=x64 -host_arch=x64
+if errorlevel 1 exit /b %errorlevel%
+cd /d "$($PyInstallerSource.FullName)\bootloader"
+"$PythonExe" waf all
+exit /b %errorlevel%
+"@
+    [System.IO.File]::WriteAllText($BootloaderBuildCmd, $BootloaderBuildText, [System.Text.Encoding]::ASCII)
+    & $BootloaderBuildCmd
+    if ($LASTEXITCODE -ne 0) { throw "Building the RTSS-compatible PyInstaller bootloader failed." }
+
+    $CustomBootloader = Join-Path $PyInstallerSource.FullName "PyInstaller\bootloader\Windows-64bit\runw.exe"
+    if (!(Test-Path $CustomBootloader)) { throw "The custom windowed PyInstaller bootloader was not created." }
+    $InstalledPyInstaller = & $PythonExe -c "import pathlib, PyInstaller; print(pathlib.Path(PyInstaller.__file__).resolve().parent)"
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($InstalledPyInstaller)) {
+        throw "Could not locate the installed PyInstaller package."
+    }
+    $InstalledBootloader = Join-Path $InstalledPyInstaller "bootloader\Windows-64bit\runw.exe"
+    if (!(Test-Path $InstalledBootloader)) { throw "The installed windowed PyInstaller bootloader was not found." }
+    Copy-Item -LiteralPath $CustomBootloader -Destination $InstalledBootloader -Force
+
    Write-Host "`n[5/7] Generating application assets..." -ForegroundColor Yellow
 $env:PYTHONIOENCODING = "utf-8"
 & $PythonExe (Join-Path $Root "make_assets.py")
