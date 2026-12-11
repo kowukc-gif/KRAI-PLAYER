@@ -178,6 +178,8 @@ class KraiPlaybackEngine(QObject):
         if state == self.vlc.State.Playing:
             self.player.pause()
             self._last_state = "paused"
+            self._set_audio_spectrum_active(False)
+            self.spectrum_updated.emit([0.015] * 32)
             self.state_changed.emit("paused")
         elif state in (self.vlc.State.Paused, self.vlc.State.Stopped, self.vlc.State.Ended):
             if state == self.vlc.State.Ended and self.current_path:
@@ -185,24 +187,30 @@ class KraiPlaybackEngine(QObject):
             else:
                 self.player.play()
                 self._last_state = "playing"
+                self._set_audio_spectrum_active(True)
                 self.state_changed.emit("playing")
 
     def pause(self):
         if self.player and self.player.is_playing():
             self.player.pause()
             self._last_state = "paused"
+            self._set_audio_spectrum_active(False)
+            self.spectrum_updated.emit([0.015] * 32)
             self.state_changed.emit("paused")
 
     def play(self):
         if self.player and not self.player.is_playing():
             self.player.play()
             self._last_state = "playing"
+            self._set_audio_spectrum_active(True)
             self.state_changed.emit("playing")
 
     def stop(self):
         if self.player:
             self.player.stop()
             self._last_state = "stopped"
+            self._set_audio_spectrum_active(False)
+            self.spectrum_updated.emit([0.015] * 32)
             self.state_changed.emit("stopped")
             self.position_changed.emit(0, 0)
 

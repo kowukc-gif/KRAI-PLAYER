@@ -615,6 +615,7 @@ class KraiMainWindow(QMainWindow):
 
         self.repeat_btn = PremiumIconButton("repeat")
         self.repeat_btn.setProperty("class", "TransportBtn")
+        self.repeat_btn.setCheckable(True)
         self.repeat_btn.setToolTip("Режим повтора: " + self.repeat_mode)
         self.repeat_btn.clicked.connect(self.cycle_repeat_mode)
         btns.addWidget(self.repeat_btn)
@@ -627,7 +628,7 @@ class KraiMainWindow(QMainWindow):
         self.seek_slider.setRange(0, 1000)
         self.seek_slider.sliderPressed.connect(lambda: setattr(self, "_is_seeking", True))
         self.seek_slider.sliderReleased.connect(self.on_seek_released)
-        self.tot_time_lbl = QLabel("00:00")
+        self.tot_time_lbl = QLabel("−00:00")
         seek.addWidget(self.cur_time_lbl)
         seek.addWidget(self.seek_slider, 1)
         seek.addWidget(self.tot_time_lbl)
@@ -725,7 +726,7 @@ class KraiMainWindow(QMainWindow):
             lambda: setattr(self, "_is_seeking", True)
         )
         self.fullscreen_seek_slider.sliderReleased.connect(self.on_fullscreen_seek_released)
-        self.fullscreen_tot_time_lbl = QLabel("00:00")
+        self.fullscreen_tot_time_lbl = QLabel("−00:00")
         seek_row.addWidget(self.fullscreen_cur_time_lbl)
         seek_row.addWidget(self.fullscreen_seek_slider, 1)
         seek_row.addWidget(self.fullscreen_tot_time_lbl)
@@ -919,14 +920,16 @@ class KraiMainWindow(QMainWindow):
             f"Последняя позиция: {format_ms(resume_ms)}. Продолжить {action} с неё?"
         )
         resume_button = dialog.addButton("Продолжить", QMessageBox.ButtonRole.AcceptRole)
-        dialog.addButton("С начала", QMessageBox.ButtonRole.DestructiveRole)
+        start_button = dialog.addButton("С начала", QMessageBox.ButtonRole.DestructiveRole)
         cancel_button = dialog.addButton("Отмена", QMessageBox.ButtonRole.RejectRole)
         dialog.setDefaultButton(resume_button)
         dialog.exec()
         clicked = dialog.clickedButton()
-        if clicked is cancel_button:
-            return False, 0
-        return True, resume_ms if clicked is resume_button else 0
+        if clicked is resume_button:
+            return True, resume_ms
+        if clicked is start_button:
+            return True, 0
+        return False, 0
 
     def play_media_item(
         self,
@@ -1093,6 +1096,7 @@ class KraiMainWindow(QMainWindow):
         icon = "repeat-one" if self.repeat_mode == "one" else "repeat"
         description = {"off": "Повтор выключен", "all": "Повтор всего списка", "one": "Повтор одного трека"}
         self.repeat_btn.set_icon_name(icon)
+        self.repeat_btn.setChecked(self.repeat_mode != "off")
         self.repeat_btn.setToolTip(description.get(self.repeat_mode, "Режим повтора"))
         if getattr(self, "fullscreen_repeat_btn", None):
             self.fullscreen_repeat_btn.set_icon_name(icon)
