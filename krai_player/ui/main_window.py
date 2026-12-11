@@ -3,7 +3,6 @@ import json
 import random
 import ctypes
 import sys
-import time
 from PySide6.QtCore import Qt, QTimer, QAbstractNativeEventFilter
 from PySide6.QtGui import QCursor
 from PySide6.QtGui import QIcon, QPixmap, QKeySequence, QShortcut, QDragEnterEvent, QDropEvent
@@ -173,7 +172,6 @@ class FullscreenVideoSurface(QWidget):
 
 class _WindowsVideoInputFilter(QAbstractNativeEventFilter):
     WM_LBUTTONDBLCLK = 0x0203
-    WM_LBUTTONUP = 0x0202
     WM_RBUTTONUP = 0x0205
 
     class _Message(ctypes.Structure):
@@ -183,8 +181,6 @@ class _WindowsVideoInputFilter(QAbstractNativeEventFilter):
         super().__init__()
         self.owner = owner
         self._user32 = ctypes.windll.user32 if sys.platform.startswith("win") else None
-        self._last_left_up = None
-        self._ignore_next_left_up = False
 
     def _belongs_to_video(self, hwnd):
         if not self._user32 or not hwnd:
@@ -214,31 +210,10 @@ class _WindowsVideoInputFilter(QAbstractNativeEventFilter):
             if not self._belongs_to_video(msg.hwnd):
                 return False, 0
             if msg.message == self.WM_LBUTTONDBLCLK:
-                self._last_left_up = None
-                self._ignore_next_left_up = True
+                # Consume the native double-click so Qt cannot deliver a second
+                # mouseDoubleClickEvent for the same physical gesture.
                 QTimer.singleShot(0, self.owner.toggle_fullscreen)
                 return True, 0
-            if msg.message == self.WM_LBUTTONUP:
-                if self._ignore_next_left_up:
-                    self._ignore_next_left_up = False
-                    self._last_left_up = None
-                    return False, 0
-                now = time.monotonic()
-                point = (int(msg.pt[0]), int(msg.pt[1]))
-                previous = self._last_left_up
-                if previous is not None:
-                    elapsed_ms = (now - previous[0]) * 1000.0
-                    dx = abs(point[0] - previous[1][0])
-                    dy = abs(point[1] - previous[1][1])
-                    max_dx = max(1, int(self._user32.GetSystemMetrics(36)))
-                    max_dy = max(1, int(self._user32.GetSystemMetrics(37)))
-                    if (elapsed_ms <= int(self._user32.GetDoubleClickTime())
-                            and dx <= max_dx and dy <= max_dy):
-                        self._last_left_up = None
-                        QTimer.singleShot(0, self.owner.toggle_fullscreen)
-                        return True, 0
-                self._last_left_up = (now, point)
-                return False, 0
             if msg.message == self.WM_RBUTTONUP:
                 QTimer.singleShot(0, lambda: self.owner.show_video_context_menu(QCursor.pos()))
                 return True, 0
