@@ -4,8 +4,10 @@ import random
 import ctypes
 import sys
 from PySide6.QtCore import Qt, QTimer, QAbstractNativeEventFilter
-from PySide6.QtGui import QCursor
-from PySide6.QtGui import QIcon, QPixmap, QKeySequence, QShortcut, QDragEnterEvent, QDropEvent
+from PySide6.QtGui import (
+    QCursor, QIcon, QPixmap, QKeySequence, QShortcut, QDragEnterEvent, QDropEvent,
+    QPainter, QPainterPath, QColor, QPen, QLinearGradient
+)
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QFrame, QStackedWidget, QLineEdit, QComboBox, QSlider, QFileDialog,
@@ -293,6 +295,67 @@ class KraiMainWindow(QMainWindow):
             # Restore the last interrupted session after the UI and library are ready.
             QTimer.singleShot(1200, self.resume_last_session)
 
+    @staticmethod
+    def _create_home_navigation_icon() -> QIcon:
+        """Create a small dimensional brushed-silver home glyph for navigation."""
+        pixmap = QPixmap(72, 72)
+        pixmap.fill(Qt.transparent)
+        painter = QPainter(pixmap)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+
+        roof = QPainterPath()
+        roof.moveTo(9, 34)
+        roof.lineTo(34, 10)
+        roof.quadTo(36, 8, 39, 11)
+        roof.lineTo(63, 34)
+        roof.quadTo(66, 39, 61, 41)
+        roof.lineTo(57, 41)
+        roof.lineTo(36, 22)
+        roof.lineTo(15, 41)
+        roof.lineTo(11, 41)
+        roof.quadTo(6, 39, 9, 34)
+        roof.closeSubpath()
+        roof_gradient = QLinearGradient(0, 10, 0, 42)
+        roof_gradient.setColorAt(0.0, QColor("#FFFFFF"))
+        roof_gradient.setColorAt(0.24, QColor("#E8EEF5"))
+        roof_gradient.setColorAt(0.58, QColor("#8795A7"))
+        roof_gradient.setColorAt(1.0, QColor("#465466"))
+        painter.setPen(QPen(QColor(255, 255, 255, 205), 1.5))
+        painter.setBrush(roof_gradient)
+        painter.drawPath(roof)
+
+        body = QPainterPath()
+        body.moveTo(17, 36)
+        body.lineTo(36, 20)
+        body.lineTo(55, 36)
+        body.lineTo(55, 60)
+        body.quadTo(55, 63, 52, 63)
+        body.lineTo(20, 63)
+        body.quadTo(17, 63, 17, 60)
+        body.closeSubpath()
+        body_gradient = QLinearGradient(0, 24, 0, 64)
+        body_gradient.setColorAt(0.0, QColor("#F7FAFD"))
+        body_gradient.setColorAt(0.2, QColor("#C6D0DC"))
+        body_gradient.setColorAt(0.62, QColor("#77869A"))
+        body_gradient.setColorAt(1.0, QColor("#3D4A5C"))
+        painter.setPen(QPen(QColor(255, 255, 255, 190), 1.4))
+        painter.setBrush(body_gradient)
+        painter.drawPath(body)
+
+        door = QPainterPath()
+        door.addRoundedRect(30, 43, 12, 20, 3, 3)
+        door_gradient = QLinearGradient(0, 43, 0, 63)
+        door_gradient.setColorAt(0.0, QColor("#526174"))
+        door_gradient.setColorAt(1.0, QColor("#202B3A"))
+        painter.setPen(QPen(QColor(255, 255, 255, 100), 0.8))
+        painter.setBrush(door_gradient)
+        painter.drawPath(door)
+
+        painter.setPen(QPen(QColor(255, 255, 255, 155), 1.2))
+        painter.drawLine(20, 39, 36, 25)
+        painter.end()
+        return QIcon(pixmap)
+
     def _build_ui(self):
         central = QWidget()
         central.setObjectName("CentralRoot")
@@ -326,7 +389,7 @@ class KraiMainWindow(QMainWindow):
 
         self.nav_buttons = {}
         for key, text in [
-            ("home", "⌂   Главная"),
+            ("home", "Главная"),
             ("video", "🎬   Видео"),
             ("music", "🎵   Музыка"),
             ("playlists", "≣   Плейлисты"),
@@ -335,6 +398,9 @@ class KraiMainWindow(QMainWindow):
         ]:
             btn = QPushButton(text)
             btn.setProperty("class", "NavBtn")
+            if key == "home":
+                btn.setIcon(self._create_home_navigation_icon())
+                btn.setIconSize(QSize(25, 25))
             btn.clicked.connect(lambda checked=False, k=key: self.switch_page(k))
             side_lay.addWidget(btn)
             self.nav_buttons[key] = btn
@@ -1595,6 +1661,16 @@ class KraiMainWindow(QMainWindow):
         elif chosen == fullscreen_action:
             self.toggle_fullscreen()
 
+    def _has_loaded_video(self) -> bool:
+        """True only while the engine holds an existing video item, not audio or an empty surface."""
+        if not self.engine or not self.engine.player:
+            return False
+        media_info = self.engine.current_media_info or {}
+        if str(media_info.get("media_type", "")).lower() != "video":
+            return False
+        media_path = self.engine.current_path
+        return bool(media_path and os.path.isfile(media_path))
+
     def toggle_fullscreen(self):
         """Expand the existing LibVLC surface without changing its native HWND.
 
@@ -1604,7 +1680,7 @@ class KraiMainWindow(QMainWindow):
         if self._is_fullscreen:
             self.exit_fullscreen()
             return
-        if not self.engine.current_path or not self.engine.player:
+        if not self._has_loaded_video():
             return
 
         self.switch_page("video")
