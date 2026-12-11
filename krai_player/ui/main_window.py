@@ -4,7 +4,7 @@ import json
 import random
 import re
 import sys
-from PySide6.QtCore import Qt, QTimer, QPropertyAnimation, QEasingCurve, QAbstractNativeEventFilter, QCoreApplication
+from PySide6.QtCore import Qt, QSize, QTimer, QPropertyAnimation, QEasingCurve, QAbstractNativeEventFilter, QCoreApplication
 from PySide6.QtGui import QIcon, QPixmap, QKeySequence, QShortcut, QDragEnterEvent, QDropEvent, QCursor
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
@@ -452,18 +452,13 @@ class FullscreenInputEventFilter(QAbstractNativeEventFilter):
         message_id = int(msg.message)
         video_window = getattr(self._owner, "_fullscreen_window", None)
 
-        # The VLC native child HWND can keep keyboard focus while fullscreen.
-        # Intercept Space at the application level so the focused child cannot swallow it.
-        if (
-            message_id == 0x0100  # WM_KEYDOWN
-            and int(msg.wParam) == 0x20  # VK_SPACE
-            and self._owner._is_fullscreen
-            and video_window is not None
-            and video_window.isVisible()
-        ):
-            if not (int(msg.lParam) & (1 << 30)):  # Ignore key auto-repeat.
-                self._owner.engine.toggle_play_pause()
-            return True, 0
+        # VLC renders into a native child HWND and can consume Space before Qt shortcuts.
+        # Catch it before the child window in both windowed and fullscreen video playback.
+        if message_id in (0x0100, 0x0104) and int(msg.wParam) == 0x20:  # WM_KEYDOWN / WM_SYSKEYDOWN
+            if self._owner._should_capture_video_space():
+                if not (int(msg.lParam) & (1 << 30)):  # Ignore key auto-repeat.
+                    self._owner.engine.toggle_play_pause()
+                return True, 0
 
         if message_id != 0x020A:  # WM_MOUSEWHEEL
             return False, 0
@@ -756,6 +751,8 @@ class KraiMainWindow(QMainWindow):
         play_all.clicked.connect(self.play_all_music)
         rl.addWidget(play_all, 0, Qt.AlignRight)
         self.music_list = QListWidget()
+        self.music_list.setIconSize(QSize(62, 62))
+        self.music_list.setSpacing(4)
         self.music_list.itemDoubleClicked.connect(self.on_music_item_double_clicked)
         rl.addWidget(self.music_list, 1)
         lay.addWidget(right, 1)
@@ -876,6 +873,7 @@ class KraiMainWindow(QMainWindow):
 
         self.repeat_btn = PremiumIconButton("repeat")
         self.repeat_btn.setProperty("class", "TransportBtn")
+        self.repeat_btn.setFixedSize(48, 46)
         self.repeat_btn.setCheckable(True)
         self.repeat_btn.setToolTip("Режим повтора: " + self.repeat_mode)
         self.repeat_btn.clicked.connect(self.cycle_repeat_mode)
@@ -1123,6 +1121,8 @@ class KraiMainWindow(QMainWindow):
 
         self.fullscreen_repeat_btn = PremiumIconButton("repeat")
         self.fullscreen_repeat_btn.setProperty("class", "TransportBtn")
+        self.fullscreen_repeat_btn.setFixedSize(48, 46)
+        self.fullscreen_repeat_btn.setCheckable(True)
         self.fullscreen_repeat_btn.setToolTip("Режим повтора")
         self.fullscreen_repeat_btn.clicked.connect(self.cycle_repeat_mode)
         transport.addWidget(self.fullscreen_repeat_btn)
@@ -1181,8 +1181,36 @@ class KraiMainWindow(QMainWindow):
         self.engine.error_occurred.connect(lambda msg: NeonToast(self, msg, is_error=True))
         self.engine.spectrum_updated.connect(self.visualizer.update_bars)
 
+    def _should_capture_video_space(self):
+        if not self.engine.current_path:
+            return False
+        media_info = getattr(self.engine, "current_media_info", {}) or {}
+        if media_info.get("media_type") != "video":
+            return False
+        if self._is_fullscreen:
+            window = getattr(self, "_fullscreen_window", None)
+            return bool(window and window.isVisible())
+        if not getattr(self, "pages", None) or self.pages.currentIndex() != 0:
+            return False
+        focus = self.focusWidget()
+        if focus and any(
+            focus.inherits(class_name)
+            for class_name in ("QLineEdit", "QTextEdit", "QPlainTextEdit", "QComboBox", "QSpinBox")
+        ):
+            return False
+        return True
+
+    def _handle_space_shortcut(self):
+        focus = self.focusWidget()
+        if focus and any(
+            focus.inherits(class_name)
+            for class_name in ("QLineEdit", "QTextEdit", "QPlainTextEdit", "QComboBox", "QSpinBox")
+        ):
+            return
+        self.engine.toggle_play_pause()
+
     def _setup_shortcuts(self):
-        QShortcut(QKeySequence(Qt.Key_Space), self, activated=self.engine.toggle_play_pause)
+        QShortcut(QKeySequence(Qt.Key_Space), self, activated=self._handle_space_shortcut)
         QShortcut(QKeySequence(Qt.Key_Right), self, activated=lambda: self.engine.seek_relative_ms(10000))
         QShortcut(QKeySequence(Qt.Key_Left), self, activated=lambda: self.engine.seek_relative_ms(-10000))
         QShortcut(QKeySequence(Qt.Key_Up), self, activated=lambda: self.vol_slider.setValue(min(125, self.vol_slider.value() + 5)))
@@ -1245,8 +1273,26 @@ class KraiMainWindow(QMainWindow):
 
         self.music_list.clear()
         for track in self.db.get_all_media("audio", search, sort_by):
-            it = QListWidgetItem(f"🎵  {track['title']} — {track['artist']} [{format_ms(track['duration_ms'])}]")
+            title = track.get("title") or os.path.splitext(os.path.basename(track.get("file_path", "")))[0]
+            artist = track.get("artist") or "Неизвестный исполнитель"
+            album = track.get("album") or "Без альбома"
+            duration = format_ms(int(track.get("duration_ms", 0) or 0))
+            cover_path = track.get("poster_path") or ""
+            if cover_path and os.path.isfile(cover_path):
+                cover_icon = QIcon(cover_path)
+            elif self.logo_path and os.path.isfile(self.logo_path):
+                # Use the KRAI mark only as a fallback; real embedded/sidecar artwork takes priority.
+                cover_icon = QIcon(self.logo_path)
+            else:
+                cover_icon = QIcon()
+
+            it = QListWidgetItem(
+                f"{title}\n{artist}   •   {album}   •   {duration}",
+                cover_icon,
+            )
             it.setData(Qt.UserRole, track)
+            it.setSizeHint(QSize(0, 84))
+            it.setToolTip(f"{title}\n{artist}\n{album}\n{track.get('file_path', '')}")
             self.music_list.addItem(it)
 
         self.playlists_list.clear()
@@ -1481,13 +1527,14 @@ class KraiMainWindow(QMainWindow):
         self.db.set_setting("shuffle", "1" if self.shuffle_enabled else "0")
 
     def _refresh_repeat_icon(self):
-        icon = "repeat-one" if self.repeat_mode == "one" else "repeat"
+        icon = "repeat-one" if self.repeat_mode == "one" else ("repeat-all" if self.repeat_mode == "all" else "repeat")
         description = {"off": "Повтор выключен", "all": "Повтор всего списка", "one": "Повтор одного трека"}
         self.repeat_btn.set_icon_name(icon)
         self.repeat_btn.setChecked(self.repeat_mode != "off")
         self.repeat_btn.setToolTip(description.get(self.repeat_mode, "Режим повтора"))
         if getattr(self, "fullscreen_repeat_btn", None):
             self.fullscreen_repeat_btn.set_icon_name(icon)
+            self.fullscreen_repeat_btn.setChecked(self.repeat_mode != "off")
             self.fullscreen_repeat_btn.setToolTip(description.get(self.repeat_mode, "Режим повтора"))
 
     def cycle_repeat_mode(self):
