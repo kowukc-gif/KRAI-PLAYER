@@ -1475,8 +1475,8 @@ class KraiMainWindow(QMainWindow):
         self._is_fullscreen = True
         self._video_page_layout.setContentsMargins(0, 0, 0, 0)
         self._video_page_layout.setSpacing(0)
-        self.video_surface.setMinimumSize(0, 0)
-        self.video_surface.setStyleSheet("background: #000000; border: none; border-radius: 0;")
+        # Keep the widget stylesheet and native HWND untouched while LibVLC is attached.
+        self.video_surface.setMinimumHeight(0)
         self.showFullScreen()
         self.video_surface.setFocus(Qt.OtherFocusReason)
         self.raise_()
@@ -1488,8 +1488,10 @@ class KraiMainWindow(QMainWindow):
         self._is_fullscreen = False
 
         self.video_surface.setMinimumHeight(340)
-        self.video_surface.setStyleSheet(self._video_surface_normal_style)
-        self._video_page_layout.setContentsMargins(self._video_page_margins)
+        margins = self._video_page_margins
+        self._video_page_layout.setContentsMargins(
+            margins.left(), margins.top(), margins.right(), margins.bottom()
+        )
         self._video_page_layout.setSpacing(self._video_page_spacing)
 
         for widget in getattr(self, "_fullscreen_widgets", []):
