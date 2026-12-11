@@ -105,22 +105,50 @@ class WinampMiniPlayer(QWidget):
             self.main_window.showNormal()
 
 
+class VideoSurface(QWidget):
+    """Нативная видеоповерхность с двойным щелчком и контекстным меню."""
+    def __init__(self, on_toggle_fullscreen, on_context_menu, parent=None):
+        super().__init__(parent)
+        self._on_toggle_fullscreen = on_toggle_fullscreen
+        self._on_context_menu = on_context_menu
+        self.setAttribute(Qt.WA_NativeWindow, True)
+        self.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.customContextMenuRequested.connect(
+            lambda pos: self._on_context_menu(self.mapToGlobal(pos))
+        )
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self._on_toggle_fullscreen()
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
+
+
 class FullscreenVideoSurface(QWidget):
     """Отдельная нативная поверхность LibVLC для полноэкранного видео."""
-    def __init__(self, on_exit, parent=None):
+    def __init__(self, on_exit, on_context_menu, on_toggle_fullscreen, parent=None):
         super().__init__(parent, Qt.Window | Qt.FramelessWindowHint)
         self._on_exit = on_exit
+        self._on_toggle_fullscreen = on_toggle_fullscreen
         self.setObjectName("FullscreenVideoSurface")
         self.setAttribute(Qt.WA_NativeWindow, True)
         self.setFocusPolicy(Qt.StrongFocus)
+        self.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.customContextMenuRequested.connect(
+            lambda pos: on_context_menu(self.mapToGlobal(pos))
+        )
         self.setStyleSheet("QWidget#FullscreenVideoSurface { background: #000000; border: none; }")
         self._escape_shortcut = QShortcut(QKeySequence(Qt.Key_Escape), self)
         self._escape_shortcut.setContext(Qt.WindowShortcut)
         self._escape_shortcut.activated.connect(self._on_exit)
 
     def mouseDoubleClickEvent(self, event):
-        self._on_exit()
-        event.accept()
+        if event.button() == Qt.LeftButton:
+            self._on_toggle_fullscreen()
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
 
     def keyPressEvent(self, event):
         if event.key() == Qt.Key_Escape:
@@ -304,12 +332,11 @@ class KraiMainWindow(QMainWindow):
     def _build_video_page(self) -> QWidget:
         page = QWidget()
         lay = QVBoxLayout(page)
-        self.video_surface = QWidget()
+        self.video_surface = VideoSurface(
+            self.toggle_fullscreen, self.show_video_context_menu
+        )
         self.video_surface.setMinimumHeight(340)
         self.video_surface.setStyleSheet("background-color: #05080D; border: 1px solid rgba(199,208,220,0.42); border-radius: 12px;")
-        self.video_surface.setAttribute(Qt.WA_NativeWindow, True)
-        self.video_surface.setContextMenuPolicy(Qt.CustomContextMenu)
-        self.video_surface.customContextMenuRequested.connect(self.show_video_context_menu)
         lay.addWidget(self.video_surface, 3)
 
         tools = QFrame()
@@ -1164,9 +1191,29 @@ class KraiMainWindow(QMainWindow):
         self.aspect_combo.setCurrentIndex(0)
         self.zoom_combo.setCurrentIndex(0)
 
-    def show_video_context_menu(self, position):
+    def show_video_context_menu(self, global_position):
+        """Единое контекстное меню для оконного и полноэкранного видео."""
         menu = QMenu(self)
         play_action = menu.addAction("Пауза / Продолжить")
+        menu.addSeparator()
+
+        audio_menu = menu.addMenu("Аудиодорожка")
+        audio_menu.setEnabled(self.audio_track_combo.count() > 0)
+        for index in range(self.audio_track_combo.count()):
+            action = audio_menu.addAction(self.audio_track_combo.itemText(index))
+            action.setCheckable(True)
+            action.setChecked(index == self.audio_track_combo.currentIndex())
+            action.setData(self.audio_track_combo.itemData(index))
+
+        subtitle_menu = menu.addMenu("Субтитры")
+        subtitle_menu.setEnabled(self.sub_track_combo.count() > 0)
+        for index in range(self.sub_track_combo.count()):
+            action = subtitle_menu.addAction(self.sub_track_combo.itemText(index))
+            action.setCheckable(True)
+            action.setChecked(index == self.sub_track_combo.currentIndex())
+            action.setData(self.sub_track_combo.itemData(index))
+        load_subtitle_action = menu.addAction("Загрузить внешний файл SRT/ASS…")
+
         menu.addSeparator()
         forward_action = menu.addAction("Перемотать вперёд 10 секунд")
         back_action = menu.addAction("Перемотать назад 10 секунд")
@@ -1179,10 +1226,17 @@ class KraiMainWindow(QMainWindow):
         audio_plus = menu.addAction("Аудио: задержка +50 мс")
         audio_minus = menu.addAction("Аудио: задержка −50 мс")
         menu.addSeparator()
-        fullscreen_action = menu.addAction("Полный экран / Оконный режим")
-        chosen = menu.exec(self.video_surface.mapToGlobal(position))
+        fullscreen_action = menu.addAction("Выйти из полного экрана" if self._is_fullscreen else "Полный экран")
+        chosen = menu.exec(global_position)
+
         if chosen == play_action:
             self.engine.toggle_play_pause()
+        elif chosen in audio_menu.actions():
+            self.audio_track_combo.setCurrentIndex(audio_menu.actions().index(chosen))
+        elif chosen in subtitle_menu.actions():
+            self.sub_track_combo.setCurrentIndex(subtitle_menu.actions().index(chosen))
+        elif chosen == load_subtitle_action:
+            self.dialog_load_subtitle()
         elif chosen == forward_action:
             self.engine.seek_relative_ms(10000)
         elif chosen == back_action:
@@ -1209,7 +1263,7 @@ class KraiMainWindow(QMainWindow):
 
         # LibVLC должен получить HWND отдельного полноэкранного виджета:
         # простое разворачивание главного окна не растягивает видеоповерхность.
-        self._fullscreen_video_window = FullscreenVideoSurface(self.exit_fullscreen)
+        self._fullscreen_video_window = FullscreenVideoSurface(\n            self.exit_fullscreen, self.show_video_context_menu, self.toggle_fullscreen\n        )
         self._fullscreen_video_window.showFullScreen()
         self._fullscreen_video_window.winId()
         self.engine.set_video_output(int(self._fullscreen_video_window.winId()))
