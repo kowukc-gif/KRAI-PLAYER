@@ -1,10 +1,13 @@
 import os
 import json
 import random
-from PySide6.QtCore import Qt, QTimer
+import ctypes
+import sys
+from PySide6.QtCore import Qt, QTimer, QAbstractNativeEventFilter
+from PySide6.QtGui import QCursor
 from PySide6.QtGui import QIcon, QPixmap, QKeySequence, QShortcut, QDragEnterEvent, QDropEvent
 from PySide6.QtWidgets import (
-    QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
+    QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QFrame, QStackedWidget, QLineEdit, QComboBox, QSlider, QFileDialog,
     QScrollArea, QGridLayout, QListWidget, QListWidgetItem, QInputDialog, QCheckBox,
     QMenu, QDialog, QFormLayout, QDialogButtonBox, QKeySequenceEdit, QMessageBox
@@ -167,6 +170,57 @@ class FullscreenVideoSurface(QWidget):
         super().keyPressEvent(event)
 
 
+class _WindowsVideoInputFilter(QAbstractNativeEventFilter):
+    WM_LBUTTONDBLCLK = 0x0203
+    WM_RBUTTONUP = 0x0205
+
+    class _Point(ctypes.Structure):
+        _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+
+    class _Message(ctypes.Structure):
+        _fields_ = [("hwnd", ctypes.c_void_p), ("message", ctypes.c_uint), ("wParam", ctypes.c_size_t), ("lParam", ctypes.c_ssize_t), ("time", ctypes.c_uint), ("pt", _Point)]
+
+    def __init__(self, owner):
+        super().__init__()
+        self.owner = owner
+        self._user32 = ctypes.windll.user32 if sys.platform.startswith("win") else None
+
+    def _belongs_to_video(self, hwnd):
+        if not self._user32 or not hwnd:
+            return False
+        widgets = [getattr(self.owner, "video_surface", None)]
+        if getattr(self.owner, "_is_fullscreen", False):
+            widgets.append(getattr(self.owner, "_fullscreen_video_window", None))
+        for widget in widgets:
+            if widget is None:
+                continue
+            try:
+                host = int(widget.winId())
+                child = int(hwnd)
+                if child == host or self._user32.IsChild(ctypes.c_void_p(host), ctypes.c_void_p(child)):
+                    return True
+            except (RuntimeError, TypeError, ValueError):
+                continue
+        return False
+
+    def nativeEventFilter(self, event_type, message):
+        if not self._user32 or not event_type.startswith(b"windows_"):
+            return False, 0
+        try:
+            msg = ctypes.cast(int(message), ctypes.POINTER(self._Message)).contents
+            if not self._belongs_to_video(msg.hwnd):
+                return False, 0
+            if msg.message == self.WM_LBUTTONDBLCLK:
+                QTimer.singleShot(0, self.owner.toggle_fullscreen)
+                return True, 0
+            if msg.message == self.WM_RBUTTONUP:
+                QTimer.singleShot(0, lambda: self.owner.show_video_context_menu(QCursor.pos()))
+                return True, 0
+        except (ValueError, TypeError, OSError):
+            return False, 0
+        return False, 0
+
+
 class KraiMainWindow(QMainWindow):
     def __init__(self, logo_path: str, initial_files: list[str] | None = None):
         super().__init__()
@@ -199,6 +253,11 @@ class KraiMainWindow(QMainWindow):
         self.setStyleSheet(get_theme_stylesheet(saved_theme))
 
         self._build_ui()
+        self._native_video_input_filter = _WindowsVideoInputFilter(self) if sys.platform.startswith("win") else None
+        if self._native_video_input_filter is not None:
+            app = QApplication.instance()
+            if app is not None:
+                app.installNativeEventFilter(self._native_video_input_filter)
         self.visualizer.set_accent_color(get_theme_palette(saved_theme)["accent"])
         self._connect_signals()
         self._setup_shortcuts()
@@ -1359,31 +1418,44 @@ class KraiMainWindow(QMainWindow):
         if self._is_fullscreen:
             self.exit_fullscreen()
             return
-
-        # LibVLC должен получить HWND отдельного полноэкранного виджета:
-        # простое разворачивание главного окна не растягивает видеоповерхность.
+        if not self.engine.current_path or not self.engine.player:
+            return
         self._fullscreen_video_window = FullscreenVideoSurface(
             self.exit_fullscreen, self.show_video_context_menu, self.toggle_fullscreen
         )
         self._fullscreen_video_window.showFullScreen()
         self._fullscreen_video_window.winId()
-        self.engine.set_video_output(int(self._fullscreen_video_window.winId()))
         self._is_fullscreen = True
         self.hide()
+        self._fullscreen_video_window.raise_()
+        self._fullscreen_video_window.activateWindow()
         self._fullscreen_video_window.setFocus()
+        QTimer.singleShot(120, self._attach_fullscreen_video_output)
+
+    def _attach_fullscreen_video_output(self):
+        window = getattr(self, "_fullscreen_video_window", None)
+        if not self._is_fullscreen or window is None:
+            return
+        try:
+            self.engine.set_video_output(int(window.winId()))
+        except RuntimeError as exc:
+            NeonToast(self, f"Не удалось открыть полноэкранное видео: {exc}", is_error=True)
+            self.exit_fullscreen()
 
     def exit_fullscreen(self):
         if not self._is_fullscreen:
             return
-        # Сначала возвращаем видеовывод в исходную область, затем закрываем окно.
-        self.engine.set_video_output(int(self.video_surface.winId()))
-        if getattr(self, "_fullscreen_video_window", None):
-            self._fullscreen_video_window.close()
-            self._fullscreen_video_window.deleteLater()
-            self._fullscreen_video_window = None
+        window = getattr(self, "_fullscreen_video_window", None)
         self._is_fullscreen = False
+        if window is not None:
+            window.close()
+            window.deleteLater()
+            self._fullscreen_video_window = None
         self.showNormal()
+        self.raise_()
+        self.activateWindow()
         self.switch_page("video")
+        QTimer.singleShot(100, lambda: self.engine.set_video_output(int(self.video_surface.winId())))
 
     def _get_custom_eq_presets(self):
         try:
