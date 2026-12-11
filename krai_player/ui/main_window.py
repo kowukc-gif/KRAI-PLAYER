@@ -3,7 +3,7 @@ import json
 import random
 import ctypes
 import sys
-from PySide6.QtCore import Qt, QSize, QTimer, QAbstractNativeEventFilter, QProcess
+from PySide6.QtCore import Qt, QSize, QTimer, QAbstractNativeEventFilter, QProcess, QPropertyAnimation, QEasingCurve
 from PySide6.QtGui import (
     QCursor, QIcon, QPixmap, QKeySequence, QShortcut, QDragEnterEvent, QDropEvent,
     QPainter, QPainterPath, QColor, QPen, QLinearGradient
@@ -12,7 +12,8 @@ from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QFrame, QStackedWidget, QLineEdit, QComboBox, QSlider, QFileDialog,
     QScrollArea, QGridLayout, QListWidget, QListWidgetItem, QInputDialog, QCheckBox,
-    QMenu, QDialog, QFormLayout, QDialogButtonBox, QKeySequenceEdit, QMessageBox, QSplitter
+    QMenu, QDialog, QFormLayout, QDialogButtonBox, QKeySequenceEdit, QMessageBox, QSplitter,
+    QGraphicsOpacityEffect
 )
 from ..core.database import MediaDatabase
 from ..core.metadata import extract_metadata, classify_file, LibraryScannerWorker
@@ -249,6 +250,182 @@ class _WindowsVideoInputFilter(QAbstractNativeEventFilter):
         return False, 0
 
 
+class FullscreenVideoControls(QFrame):
+    """Floating glass transport controls revealed near the bottom edge of fullscreen video."""
+
+    def __init__(self, owner, parent):
+        super().__init__(parent)
+        self.owner = owner
+        self._seeking = False
+        self.setObjectName("FullscreenVideoControls")
+        self.setMouseTracking(True)
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        self.setStyleSheet("""
+            QFrame#FullscreenVideoControls {
+                background: rgba(18, 25, 35, 226);
+                border: 1px solid rgba(231, 240, 250, 105);
+                border-top: 1px solid rgba(255,255,255,165);
+                border-radius: 17px;
+            }
+            QLabel { color: #F4F7FB; background: transparent; border: none; }
+            QPushButton {
+                color: #F8FAFD; min-width: 34px; min-height: 32px;
+                padding: 3px 9px;
+                background: qlineargradient(x1:0,y1:0,x2:0,y2:1,
+                    stop:0 rgba(206,216,229,190), stop:0.18 rgba(101,116,135,210),
+                    stop:1 rgba(31,42,56,235));
+                border: 1px solid rgba(255,255,255,125);
+                border-top: 1px solid rgba(255,255,255,205);
+                border-radius: 10px; font-weight: 750;
+            }
+            QPushButton:hover { border-color: #FFFFFF; background: rgba(153,170,191,235); }
+            QPushButton:pressed { background: rgba(22,31,43,245); }
+            QSlider::groove:horizontal { height: 5px; background: rgba(190,205,222,70); border-radius: 3px; }
+            QSlider::sub-page:horizontal { background: #DCE7F4; border-radius: 3px; }
+            QSlider::handle:horizontal { width: 13px; margin: -5px 0; border-radius: 7px; background: #FFFFFF; border: 1px solid #B7C4D5; }
+        """)
+        self.setFixedHeight(82)
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(15, 9, 15, 9)
+        layout.setSpacing(9)
+
+        self.title_label = QLabel("KRAI PLAYER")
+        self.title_label.setMinimumWidth(110)
+        self.title_label.setMaximumWidth(230)
+        self.title_label.setStyleSheet("font-weight: 800;")
+        layout.addWidget(self.title_label)
+
+        previous = QPushButton("⏮")
+        previous.setToolTip("Предыдущий файл")
+        previous.clicked.connect(owner.play_previous)
+        layout.addWidget(previous)
+
+        self.play_button = QPushButton("▶")
+        self.play_button.setToolTip("Пауза / Продолжить")
+        self.play_button.clicked.connect(owner.engine.toggle_play_pause)
+        layout.addWidget(self.play_button)
+
+        next_button = QPushButton("⏭")
+        next_button.setToolTip("Следующий файл")
+        next_button.clicked.connect(owner.play_next)
+        layout.addWidget(next_button)
+
+        self.current_label = QLabel("00:00")
+        layout.addWidget(self.current_label)
+
+        self.seek_slider = QSlider(Qt.Horizontal)
+        self.seek_slider.setRange(0, 1000)
+        self.seek_slider.setMinimumWidth(130)
+        self.seek_slider.sliderPressed.connect(lambda: setattr(self, "_seeking", True))
+        self.seek_slider.sliderReleased.connect(self._seek_to_position)
+        layout.addWidget(self.seek_slider, 1)
+
+        self.total_label = QLabel("00:00")
+        layout.addWidget(self.total_label)
+
+        self.volume_slider = QSlider(Qt.Horizontal)
+        self.volume_slider.setRange(0, 125)
+        self.volume_slider.setFixedWidth(78)
+        self.volume_slider.setValue(owner.engine.get_volume())
+        self.volume_slider.valueChanged.connect(owner.engine.set_volume)
+        layout.addWidget(self.volume_slider)
+
+        exit_button = QPushButton("⛶")
+        exit_button.setToolTip("Выйти из полноэкранного режима")
+        exit_button.clicked.connect(owner.exit_fullscreen)
+        layout.addWidget(exit_button)
+
+        self._opacity = QGraphicsOpacityEffect(self)
+        self.setGraphicsEffect(self._opacity)
+        self._opacity.setOpacity(0.0)
+        self._fade = QPropertyAnimation(self._opacity, b"opacity", self)
+        self._fade.setDuration(240)
+        self._fade.setEasingCurve(QEasingCurve.OutCubic)
+        self._fade.finished.connect(self._on_fade_finished)
+
+        self._hide_timer = QTimer(self)
+        self._hide_timer.setSingleShot(True)
+        self._hide_timer.setInterval(2100)
+        self._hide_timer.timeout.connect(self.fade_out)
+        self.hide()
+
+    def place_at_bottom(self):
+        parent = self.parentWidget()
+        if parent is None:
+            return
+        margin = 32
+        width = max(420, parent.width() - margin * 2)
+        width = min(width, max(1, parent.width() - 12))
+        self.setGeometry(
+            max(6, (parent.width() - width) // 2),
+            max(6, parent.height() - self.height() - 28),
+            width,
+            self.height()
+        )
+
+    def show_animated(self):
+        self.place_at_bottom()
+        self._hiding = False
+        self._hide_timer.start()
+        self.show()
+        self.raise_()
+        self._fade.stop()
+        self._fade.setStartValue(self._opacity.opacity())
+        self._fade.setEndValue(1.0)
+        self._fade.start()
+
+    def fade_out(self):
+        if not self.isVisible():
+            return
+        if self.underMouse():
+            self._hide_timer.start()
+            return
+        self._hiding = True
+        self._fade.stop()
+        self._fade.setStartValue(self._opacity.opacity())
+        self._fade.setEndValue(0.0)
+        self._fade.start()
+
+    def _on_fade_finished(self):
+        if getattr(self, "_hiding", False) and self._opacity.opacity() <= 0.01:
+            self.hide()
+
+    def mouseMoveEvent(self, event):
+        self._hide_timer.start()
+        super().mouseMoveEvent(event)
+
+    def enterEvent(self, event):
+        self._hide_timer.stop()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self._hide_timer.start()
+        super().leaveEvent(event)
+
+    def _seek_to_position(self):
+        self._seeking = False
+        duration = self.owner.engine.get_duration_ms()
+        if duration > 0:
+            self.owner.engine.seek_ms(int(self.seek_slider.value() * duration / 1000))
+
+    def update_position(self, current_ms, duration_ms):
+        if duration_ms <= 0:
+            return
+        if not self._seeking:
+            self.seek_slider.setValue(max(0, min(1000, int(current_ms * 1000 / duration_ms))))
+        self.current_label.setText(format_ms(current_ms))
+        self.total_label.setText(format_ms(duration_ms))
+
+    def update_state(self, state):
+        self.play_button.setText("⏸" if state == "playing" else "▶")
+
+    def update_track(self, info):
+        title = info.get("title", "KRAI PLAYER")
+        artist = info.get("artist", "")
+        self.title_label.setText(f"{title} — {artist}" if artist else title)
+
+
 class KraiMainWindow(QMainWindow):
     def __init__(self, logo_path: str, initial_files: list[str] | None = None):
         super().__init__()
@@ -286,6 +463,7 @@ class KraiMainWindow(QMainWindow):
         self.setStyleSheet(get_theme_stylesheet(saved_theme))
 
         self._build_ui()
+        self._fullscreen_controls = FullscreenVideoControls(self, self.video_surface)
         self._capture_interface_metrics()
         self._apply_interface_scale(self.scale_slider.value() / 100.0)
         # A separate native top-level surface is used for fullscreen video.
@@ -434,7 +612,6 @@ class KraiMainWindow(QMainWindow):
 
         self.nav_buttons = {}
         for key, text in [
-            ("home", "Главная"),
             ("video", "🎬   Видео"),
             ("music", "🎵   Музыка"),
             ("playlists", "≣   Плейлисты"),
@@ -442,9 +619,6 @@ class KraiMainWindow(QMainWindow):
         ]:
             btn = QPushButton(text)
             btn.setProperty("class", "NavBtn")
-            if key == "home":
-                btn.setIcon(self._create_home_navigation_icon())
-                btn.setIconSize(QSize(25, 25))
             btn.clicked.connect(lambda checked=False, k=key: self.switch_page(k))
             side_lay.addWidget(btn)
             self.nav_buttons[key] = btn
@@ -470,7 +644,7 @@ class KraiMainWindow(QMainWindow):
 
         self.top_bar_widget = QWidget()
         top_bar = QHBoxLayout(self.top_bar_widget)
-        self.page_header_lbl = QLabel("Главная")
+        self.page_header_lbl = QLabel("Видео")
         self.page_header_lbl.setStyleSheet("font-size: 24px; font-weight: 800; color: #FFFFFF;")
         top_bar.addWidget(self.page_header_lbl)
         top_bar.addStretch()
@@ -502,7 +676,6 @@ class KraiMainWindow(QMainWindow):
         right_col.addWidget(self.top_bar_widget)
 
         self.pages = QStackedWidget()
-        self.pages.addWidget(self._build_home_page())
         self.pages.addWidget(self._build_video_page())
         self.pages.addWidget(self._build_music_page())
         self.pages.addWidget(self._build_playlists_page())
@@ -513,7 +686,7 @@ class KraiMainWindow(QMainWindow):
         body.addLayout(right_col, 1)
         root.addLayout(body, 1)
         self._build_transport_bar(root)
-        self.switch_page("home")
+        self.switch_page("video")
 
     def _build_home_page(self) -> QWidget:
         page = QWidget()
@@ -1052,6 +1225,9 @@ class KraiMainWindow(QMainWindow):
         self.engine.state_changed.connect(self._sync_mini_player_state)
         self.engine.position_changed.connect(self._sync_mini_player_position)
         self.engine.media_loaded.connect(self._sync_mini_player_track)
+        self.engine.state_changed.connect(self._fullscreen_controls.update_state)
+        self.engine.position_changed.connect(self._fullscreen_controls.update_position)
+        self.engine.media_loaded.connect(self._fullscreen_controls.update_track)
 
     def _shortcut_definitions(self):
         return {
@@ -1310,8 +1486,8 @@ class KraiMainWindow(QMainWindow):
         self.db.set_setting("theme", theme_name)
 
     def switch_page(self, key: str):
-        mapping = {"home": 0, "video": 1, "music": 2, "playlists": 3, "settings": 4}
-        titles = {"home": "Главная", "video": "Видео", "music": "Музыка", "playlists": "Плейлисты", "settings": "Настройки"}
+        mapping = {"video": 0, "music": 1, "playlists": 2, "settings": 3}
+        titles = {"video": "Видео", "music": "Музыка", "playlists": "Плейлисты", "settings": "Настройки"}
         self.pages.setCurrentIndex(mapping.get(key, 0))
         self.page_header_lbl.setText(titles.get(key, "KRAI PLAYER"))
         for k, btn in self.nav_buttons.items():
@@ -1323,8 +1499,6 @@ class KraiMainWindow(QMainWindow):
         search = self.search_input.text()
         sort_by = self.sort_combo.currentData() or "added_at_desc"
         favorites_only = self.chk_favorites_only.isChecked()
-        recent = self.db.get_favorite_media(12) if favorites_only else self.db.get_recent_media(12)
-        self._populate_grid(self.home_grid, recent)
         self._populate_grid(self.video_grid, self.db.get_all_media("video", search, sort_by, favorites_only))
         self._populate_grid(self.library_grid, self.db.get_all_media(None, search, sort_by, favorites_only))
 
