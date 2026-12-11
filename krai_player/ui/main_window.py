@@ -514,7 +514,7 @@ class KraiMainWindow(QMainWindow):
         # Scale the dimensions and typography in the app theme, not just the
         # combo-box label. Rebuild from the original QSS to avoid cumulative scaling.
         scaled_qss = re.sub(
-            r"(?<![\\w.])(\\d+(?:\\.\\d+)?)px",
+            r"(?<![\w.])(\d+(?:\.\d+)?)px",
             lambda match: f"{float(match.group(1)) * scale:.2f}px",
             BLACK_NEON_QSS,
         )
