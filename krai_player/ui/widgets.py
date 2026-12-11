@@ -217,6 +217,8 @@ class NeonVisualizerWidget(QWidget):
         self._target_bars = [0.015] * 32
         self.peaks = [0.015] * 32
         self._bass_energy = 0.015
+        self._bass_pulse = 0.0
+        self._previous_bass_input = 0.015
         self._phase = 0.0
         self._style = "metal"
         self._fullscreen_callback = None
@@ -287,9 +289,21 @@ class NeonVisualizerWidget(QWidget):
                 changed = True
             self.peaks[index] = next_peak
 
-        bass_target = sum(self.bars[:6]) / 6.0
+        # Use the incoming low-frequency signal for a quick beat impulse,
+        # while a separate envelope keeps the visual response smooth.
+        bass_sample = max(
+            sum(self._target_bars[:5]) / 5.0,
+            max(self._target_bars[:3]) * 0.82,
+        )
+        bass_target = min(1.0, bass_sample * 1.35)
+        bass_rise = max(0.0, bass_sample - self._previous_bass_input)
+        self._bass_pulse = max(
+            min(1.0, bass_rise * 3.2),
+            self._bass_pulse * 0.84,
+        )
+        self._previous_bass_input = bass_sample
         self._bass_energy += (bass_target - self._bass_energy) * (
-            0.22 if bass_target > self._bass_energy else 0.10
+            0.48 if bass_target > self._bass_energy else 0.13
         )
         self._phase = (self._phase + 0.022 + self._bass_energy * 0.018) % (math.pi * 200)
         # Keep the liquid and bass styles flowing between FFT packets too.
@@ -442,14 +456,17 @@ class NeonVisualizerWidget(QWidget):
     def _draw_bass_pulse(self, painter, w, h):
         cx, cy = w / 2.0, h / 2.0 + 8.0
         outer = max(28.0, min(w, h) * 0.245)
-        bass = self._bass_energy
-        pulse = 1.0 + bass * 0.12 * (0.5 + 0.5 * math.sin(self._phase * 2.0))
+        bass = min(1.0, self._bass_energy * 0.78 + self._bass_pulse * 0.90)
+        breathing = 0.025 * math.sin(self._phase * 2.0)
+        pulse = 1.0 + self._bass_energy * 0.12 + self._bass_pulse * 0.27 + breathing
         ring = outer * pulse
 
         painter.setBrush(Qt.NoBrush)
-        painter.setPen(QPen(QColor(197, 213, 225, 28), 1.0))
-        painter.drawEllipse(QPointF(cx, cy), ring * 1.52, ring * 1.52)
-        painter.setPen(QPen(QColor(214, 228, 238, 64), 1.0))
+        burst_alpha = int(32 + self._bass_pulse * 105)
+        burst_radius = ring * (1.52 + self._bass_pulse * 0.20)
+        painter.setPen(QPen(QColor(197, 213, 225, burst_alpha), 1.0 + self._bass_pulse * 2.0))
+        painter.drawEllipse(QPointF(cx, cy), burst_radius, burst_radius)
+        painter.setPen(QPen(QColor(214, 228, 238, int(64 + bass * 70)), 1.0 + bass * 1.2))
         painter.drawEllipse(QPointF(cx, cy), ring * 1.34, ring * 1.34)
 
         for index in range(64):
@@ -459,28 +476,36 @@ class NeonVisualizerWidget(QWidget):
             outer_r = inner_r + 5.0 + energy * min(w, h) * 0.19
             start = QPointF(cx + math.cos(angle) * inner_r, cy + math.sin(angle) * inner_r)
             finish = QPointF(cx + math.cos(angle) * outer_r, cy + math.sin(angle) * outer_r)
-            alpha = int(125 + energy * 120)
-            painter.setPen(QPen(QColor(203, 218, 229, alpha), 2.0 + energy * 1.25, Qt.SolidLine, Qt.RoundCap))
+            alpha = int(125 + energy * 120 + self._bass_pulse * 45)
+            painter.setPen(QPen(QColor(203, 218, 229, min(255, alpha)), 2.0 + energy * 1.25 + self._bass_pulse * 1.8, Qt.SolidLine, Qt.RoundCap))
             painter.drawLine(start, finish)
 
-        core_radius = ring * 0.82
-        glow = QRadialGradient(QPointF(cx - core_radius * 0.24, cy - core_radius * 0.30), core_radius * 1.85)
+        core_radius = ring * (0.82 + self._bass_pulse * 0.035)
+        glow = QRadialGradient(QPointF(cx - core_radius * 0.24, cy - core_radius * 0.30), core_radius * (1.85 + self._bass_pulse * 0.18))
         glow.setColorAt(0.0, QColor(244, 249, 253, 245))
         glow.setColorAt(0.22, QColor(169, 188, 203, 238))
         glow.setColorAt(0.62, QColor(65, 81, 96, 235))
         glow.setColorAt(1.0, QColor(12, 19, 26, 245))
-        painter.setPen(QPen(QColor(237, 245, 251, 190), 1.6))
+        painter.setPen(QPen(QColor(237, 245, 251, 190), 1.6 + self._bass_pulse * 1.5))
         painter.setBrush(QBrush(glow))
         painter.drawEllipse(QPointF(cx, cy), core_radius, core_radius)
 
-        inner_ring = core_radius * (1.18 + bass * 0.10)
+        inner_ring = core_radius * (1.18 + bass * 0.14)
         painter.setBrush(Qt.NoBrush)
-        painter.setPen(QPen(QColor(239, 246, 251, 120), 1.2))
+        painter.setPen(QPen(QColor(239, 246, 251, int(120 + bass * 90)), 1.2 + self._bass_pulse * 1.5))
         painter.drawEllipse(QPointF(cx, cy), inner_ring, inner_ring)
 
         painter.setPen(QColor(18, 27, 35, 238))
-        painter.setFont(QFont("Segoe UI", max(11, int(core_radius * 0.34)), QFont.Black))
-        painter.drawText(QRectF(cx - core_radius * 0.75, cy - 13, core_radius * 1.5, 27), Qt.AlignCenter, "KRAI")
+        logo_font = QFont("Segoe UI", max(11, int(core_radius * 0.34)), QFont.Black)
+        painter.setFont(logo_font)
+        logo_height = painter.fontMetrics().height() + 6
+        logo_rect = QRectF(
+            cx - core_radius * 0.90,
+            cy - logo_height / 2.0,
+            core_radius * 1.80,
+            logo_height,
+        )
+        painter.drawText(logo_rect, Qt.AlignCenter | Qt.TextSingleLine, "KRAI")
         if h > 180:
             painter.setPen(QColor(235, 243, 249, 210))
             painter.setFont(QFont("Segoe UI", 8, QFont.DemiBold))
@@ -582,8 +607,16 @@ class NeonVisualizerWidget(QWidget):
         painter.setBrush(QBrush(core))
         painter.drawEllipse(QPointF(cx,cy),radius*.72,radius*.72)
         painter.setPen(QColor(20,29,37,240))
-        painter.setFont(QFont("Segoe UI",max(10,int(radius*.24)),QFont.Black))
-        painter.drawText(QRectF(cx-radius*.6,cy-12,radius*1.2,24),Qt.AlignCenter,"KRAI")
+        logo_font = QFont("Segoe UI", max(10, int(radius * .24)), QFont.Black)
+        painter.setFont(logo_font)
+        logo_height = painter.fontMetrics().height() + 6
+        logo_rect = QRectF(
+            cx - radius * .80,
+            cy - logo_height / 2.0,
+            radius * 1.60,
+            logo_height,
+        )
+        painter.drawText(logo_rect, Qt.AlignCenter | Qt.TextSingleLine, "KRAI")
 
     def _draw_particles(self, painter, w, h):
         left, right, top, bottom = 18.0, 18.0, 32.0, 18.0
