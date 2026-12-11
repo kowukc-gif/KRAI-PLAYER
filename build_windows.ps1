@@ -16,14 +16,84 @@ New-Item -ItemType Directory -Force -Path $Tools, $ReleaseDir, $RedistDir | Out-
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $ProgressPreference = "SilentlyContinue"
 
-function Download-File([string]$Url, [string]$Path, [long]$MinimumBytes = 100000) {
-    if ((Test-Path $Path) -and (Get-Item $Path).Length -ge $MinimumBytes) { return }
-    if (Test-Path $Path) { Remove-Item $Path -Force }
-    Write-Host "Downloading: $Url" -ForegroundColor Cyan
-    Invoke-WebRequest -Uri $Url -OutFile $Path -UseBasicParsing
-    if (!(Test-Path $Path) -or (Get-Item $Path).Length -lt $MinimumBytes) {
-        throw "Download failed or file is unexpectedly small: $Path"
+function Download-File(
+    [string]$Url,
+    [string]$Path,
+    [long]$MinimumBytes = 100000,
+    [string]$FallbackUrl = ""
+) {
+    # Never treat a partial download as a valid cached file.
+    if ((Test-Path $Path) -and (Get-Item $Path).Length -ge $MinimumBytes) {
+        Write-Host "Using cached file: $Path" -ForegroundColor Green
+        return
     }
+
+    $urls = @($Url)
+    if (![string]::IsNullOrWhiteSpace($FallbackUrl)) {
+        $urls += $FallbackUrl
+    }
+
+    $tempPath = "$Path.download"
+    $curlCommand = Get-Command "curl.exe" -ErrorAction SilentlyContinue
+    if (!$curlCommand) {
+        throw "curl.exe is not available on this Windows runner."
+    }
+
+    if (Test-Path $Path) {
+        Remove-Item $Path -Force
+    }
+
+    foreach ($currentUrl in $urls) {
+        for ($attempt = 1; $attempt -le 4; $attempt++) {
+            try {
+                if (Test-Path $tempPath) {
+                    Remove-Item $tempPath -Force
+                }
+
+                Write-Host "Downloading (attempt $attempt/4): $currentUrl" -ForegroundColor Cyan
+
+                & $curlCommand.Source `
+                    --location `
+                    --fail `
+                    --silent `
+                    --show-error `
+                    --retry 3 `
+                    --retry-all-errors `
+                    --retry-delay 3 `
+                    --connect-timeout 30 `
+                    --output $tempPath `
+                    $currentUrl
+
+                if ($LASTEXITCODE -ne 0) {
+                    throw "curl.exe exited with code $LASTEXITCODE."
+                }
+
+                if (!(Test-Path $tempPath)) {
+                    throw "The download did not create a file."
+                }
+
+                $downloadedBytes = (Get-Item $tempPath).Length
+                if ($downloadedBytes -lt $MinimumBytes) {
+                    throw "Downloaded file is too small: $downloadedBytes bytes; expected at least $MinimumBytes."
+                }
+
+                Move-Item -LiteralPath $tempPath -Destination $Path -Force
+                Write-Host "Download verified: $Path ($downloadedBytes bytes)" -ForegroundColor Green
+                return
+            }
+            catch {
+                Write-Host "Download attempt failed: $($_.Exception.Message)" -ForegroundColor Yellow
+                if (Test-Path $tempPath) {
+                    Remove-Item $tempPath -Force
+                }
+                if ($attempt -lt 4) {
+                    Start-Sleep -Seconds 5
+                }
+            }
+        }
+    }
+
+    throw "All download attempts failed: $Path"
 }
 
 try {
@@ -43,7 +113,12 @@ try {
     $VlcDll = Join-Path $VlcDir "libvlc.dll"
     if (!(Test-Path $VlcDll) -or !(Test-Path (Join-Path $VlcDir "plugins"))) {
         $vlcZip = Join-Path $Tools "vlc-$VlcVersion-win64.zip"
-        Download-File "https://get.videolan.org/vlc/$VlcVersion/win64/vlc-$VlcVersion-win64.zip" $vlcZip 20000000
+        Download-File `
+            "https://get.videolan.org/vlc/$VlcVersion/win64/vlc-$VlcVersion-win64.zip" `
+            $vlcZip `
+            20000000 `
+            "https://download.videolan.org/pub/videolan/vlc/$VlcVersion/win64/vlc-$VlcVersion-win64.zip"
+
         $extract = Join-Path $Tools "vlc_extract"
         if (Test-Path $extract) { Remove-Item $extract -Recurse -Force }
         Expand-Archive -LiteralPath $vlcZip -DestinationPath $extract -Force
