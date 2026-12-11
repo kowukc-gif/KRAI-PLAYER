@@ -1,5 +1,5 @@
 BLACK_NEON_QSS = """
-QMainWindow, QWidget {
+QMainWindow, QWidget#CentralRoot {
     background-color: #06050B;
     color: #F3EEFF;
     font-family: "Segoe UI", sans-serif;
