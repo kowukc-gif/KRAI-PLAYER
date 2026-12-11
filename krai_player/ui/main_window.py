@@ -559,7 +559,6 @@ class KraiMainWindow(QMainWindow):
         for key, text in [
             ("video", "🎬   Видео"),
             ("music", "🎵   Музыка"),
-            ("playlists", "≣   Плейлисты"),
             ("settings", "⚙   Настройки"),
         ]:
             btn = QPushButton(text)
@@ -617,7 +616,6 @@ class KraiMainWindow(QMainWindow):
         self.pages = QStackedWidget()
         self.pages.addWidget(self._build_video_page())
         self.pages.addWidget(self._build_music_page())
-        self.pages.addWidget(self._build_playlists_page())
         self.pages.addWidget(self._build_settings_page())
         right_col.addWidget(self.pages, 1)
 
@@ -1343,8 +1341,8 @@ class KraiMainWindow(QMainWindow):
         self.engine.set_equalizer(preamp, bands)
 
     def switch_page(self, key: str):
-        mapping = {"video": 0, "music": 1, "playlists": 2, "settings": 3}
-        titles = {"video": "Видео", "music": "Музыка", "playlists": "Плейлисты", "settings": "Настройки"}
+        mapping = {"video": 0, "music": 1, "settings": 2}
+        titles = {"video": "Видео", "music": "Музыка", "settings": "Настройки"}
         if key not in mapping:
             key = "video"
         self.pages.setCurrentIndex(mapping[key])
