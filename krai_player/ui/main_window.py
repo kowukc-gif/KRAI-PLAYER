@@ -8,7 +8,7 @@ from PySide6.QtCore import Qt, QTimer, QPropertyAnimation, QEasingCurve
 from PySide6.QtGui import QIcon, QPixmap, QKeySequence, QShortcut, QDragEnterEvent, QDropEvent, QCursor
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QFrame, QStackedWidget, QLineEdit, QComboBox, QSlider, QFileDialog,
+    QFrame, QStackedWidget, QLineEdit, QComboBox, QSlider, QProgressBar, QFileDialog,
     QScrollArea, QGridLayout, QListWidget, QListWidgetItem, QInputDialog,
     QCheckBox, QMenu, QGraphicsOpacityEffect, QMessageBox
 )
@@ -19,40 +19,110 @@ from .theme import BLACK_NEON_QSS
 from .widgets import apply_neon_glow, format_ms, NeonVisualizerWidget, MediaPosterCard, NeonToast, PremiumIconButton
 
 
-def _native_media_volume_command(message):
-    """Read Windows multimedia volume keys when the player owns keyboard focus."""
+def _read_native_message(message):
+    """Return the Windows MSG for a Qt nativeEvent pointer, or None off Windows."""
     if sys.platform != "win32":
         return None
     try:
         from ctypes import wintypes
-        msg = ctypes.cast(ctypes.c_void_p(int(message)), ctypes.POINTER(wintypes.MSG)).contents
-        if int(msg.message) == 0x0319:  # WM_APPCOMMAND
-            command = (int(msg.lParam) >> 16) & 0x7FF
-            return {8: "mute", 9: -5, 10: 5}.get(command)
-        if int(msg.message) == 0x0100:  # WM_KEYDOWN from native video surface
-            key = int(msg.wParam)
-            if key == 0x20 and not (int(msg.lParam) & (1 << 30)):
-                return "toggle"
-            return {0xAD: "mute", 0xAE: -5, 0xAF: 5}.get(key)
+        return ctypes.cast(
+            ctypes.c_void_p(int(message)),
+            ctypes.POINTER(wintypes.MSG),
+        ).contents
     except Exception:
         return None
+
+
+def _native_media_volume_command(message):
+    """Read Windows multimedia volume and playback keys from a native MSG."""
+    msg = _read_native_message(message)
+    if msg is None:
+        return None
+    if int(msg.message) == 0x0319:  # WM_APPCOMMAND
+        command = (int(msg.lParam) >> 16) & 0x7FF
+        return {8: "mute", 9: -5, 10: 5}.get(command)
+    if int(msg.message) == 0x0100:  # WM_KEYDOWN
+        key = int(msg.wParam)
+        if key == 0x20 and not (int(msg.lParam) & (1 << 30)):
+            return "toggle"
+        return {0xAD: "mute", 0xAE: -5, 0xAF: 5}.get(key)
     return None
+
+
+def _wheel_notches(delta):
+    """Convert a signed wheel delta to whole 120-unit notches."""
+    return int(int(delta) / 120)
 
 
 class VideoSurface(QWidget):
     """Native video widget that toggles fullscreen on a double-click."""
 
-    def __init__(self, double_click_callback, context_menu_callback=None, pause_callback=None, parent=None):
+    def __init__(
+        self, double_click_callback, context_menu_callback=None,
+        pause_callback=None, volume_callback=None, parent=None
+    ):
         super().__init__(parent)
         self._double_click_callback = double_click_callback
         self._context_menu_callback = context_menu_callback
         self._pause_callback = pause_callback
+        self._volume_callback = volume_callback
+        self._wheel_delta_accum = 0
         self._click_timer = QTimer(self)
         self._click_timer.setSingleShot(True)
         self._click_timer.setInterval(230)
         self._click_timer.timeout.connect(self._toggle_pause_from_click)
         self.setFocusPolicy(Qt.StrongFocus)
         self.setAttribute(Qt.WA_NativeWindow, True)
+
+    def _handle_wheel_delta(self, delta):
+        if not isinstance(self.window(), FullscreenWindow) or not self._volume_callback:
+            return False
+        self._wheel_delta_accum += int(delta)
+        notches = _wheel_notches(self._wheel_delta_accum)
+        if notches:
+            self._wheel_delta_accum -= notches * 120
+            self._volume_callback(notches * 5)
+        return True
+
+    def nativeEvent(self, eventType, message):
+        msg = _read_native_message(message)
+        if msg is not None:
+            code = int(msg.message)
+            if code == 0x0201:  # WM_LBUTTONDOWN
+                self._click_timer.start()
+                self.setFocus(Qt.MouseFocusReason)
+                return True, 0
+            if code == 0x0203:  # WM_LBUTTONDBLCLK
+                self._click_timer.stop()
+                self._double_click_callback()
+                return True, 0
+            if code == 0x0202:  # WM_LBUTTONUP
+                return True, 0
+            if code == 0x0204:  # WM_RBUTTONDOWN
+                if self._context_menu_callback:
+                    self._context_menu_callback(QCursor.pos())
+                return True, 0
+            if code == 0x0205:  # WM_RBUTTONUP
+                return True, 0
+            if code == 0x020A:  # WM_MOUSEWHEEL
+                if self._handle_wheel_delta(ctypes.c_short((int(msg.wParam) >> 16) & 0xFFFF).value):
+                    return True, 0
+
+        command = _native_media_volume_command(message)
+        if command is not None:
+            if command == "toggle":
+                if self._pause_callback:
+                    self._pause_callback()
+            elif self._volume_callback:
+                self._volume_callback(command)
+            return True, 0
+        return super().nativeEvent(eventType, message)
+
+    def wheelEvent(self, event):
+        if self._handle_wheel_delta(event.angleDelta().y()):
+            event.accept()
+            return
+        super().wheelEvent(event)
 
     def _toggle_pause_from_click(self):
         if self._pause_callback:
@@ -103,16 +173,139 @@ class FullscreenWindow(QWidget):
         self._controls_animation = None
         self._hide_after_fade = False
         self._last_cursor_position = None
+        self._wheel_delta_accum = 0
 
         self._hide_controls_timer = QTimer(self)
         self._hide_controls_timer.setSingleShot(True)
         self._hide_controls_timer.timeout.connect(self._hide_controls_if_idle)
+
+        self._volume_osd_hide_timer = QTimer(self)
+        self._volume_osd_hide_timer.setSingleShot(True)
+        self._volume_osd_hide_timer.timeout.connect(self._fade_volume_osd_out)
 
         # Polling the global cursor also works when VLC owns a native child HWND
         # and Qt does not receive ordinary mouse-move events from the video area.
         self._cursor_poll_timer = QTimer(self)
         self._cursor_poll_timer.setInterval(80)
         self._cursor_poll_timer.timeout.connect(self._poll_cursor_position)
+        self._build_volume_osd()
+
+    def _build_volume_osd(self):
+        self._volume_osd = QFrame(self)
+        self._volume_osd.setObjectName("FullscreenVolumeOSD")
+        self._volume_osd.setFixedSize(292, 88)
+        self._volume_osd.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self._volume_osd.setStyleSheet("""
+            QFrame#FullscreenVolumeOSD {
+                background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                    stop:0 rgba(68, 80, 92, 238), stop:0.16 rgba(31, 40, 49, 236),
+                    stop:1 rgba(13, 19, 25, 238));
+                border: 1px solid rgba(224, 235, 244, 0.38);
+                border-top: 1px solid rgba(255, 255, 255, 0.58);
+                border-radius: 17px;
+            }
+            QFrame#FullscreenVolumeOSD QLabel {
+                color: #F1F5F8;
+                background: transparent;
+                border: none;
+            }
+            QFrame#FullscreenVolumeOSD QLabel#VolumeOSDTitle {
+                color: #AEBBC6;
+                font-size: 10px;
+                font-weight: 800;
+                letter-spacing: 1px;
+            }
+            QFrame#FullscreenVolumeOSD QLabel#VolumeOSDValue {
+                color: #FFFFFF;
+                font-size: 20px;
+                font-weight: 800;
+            }
+            QFrame#FullscreenVolumeOSD QProgressBar {
+                background: rgba(194, 207, 218, 0.20);
+                border: 1px solid rgba(222, 232, 240, 0.18);
+                border-radius: 4px;
+                min-height: 7px;
+                max-height: 7px;
+                text-align: center;
+            }
+            QFrame#FullscreenVolumeOSD QProgressBar::chunk {
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+                    stop:0 #8293A1, stop:0.55 #C9D5DE, stop:1 #FFFFFF);
+                border-radius: 3px;
+            }
+        """)
+        layout = QVBoxLayout(self._volume_osd)
+        layout.setContentsMargins(17, 10, 17, 11)
+        layout.setSpacing(5)
+        header = QHBoxLayout()
+        self._volume_osd_title = QLabel("ГРОМКОСТЬ")
+        self._volume_osd_title.setObjectName("VolumeOSDTitle")
+        self._volume_osd_value = QLabel("80%")
+        self._volume_osd_value.setObjectName("VolumeOSDValue")
+        header.addWidget(self._volume_osd_title)
+        header.addStretch()
+        header.addWidget(self._volume_osd_value)
+        layout.addLayout(header)
+        self._volume_osd_bar = QProgressBar()
+        self._volume_osd_bar.setRange(0, 125)
+        self._volume_osd_bar.setValue(80)
+        self._volume_osd_bar.setTextVisible(False)
+        layout.addWidget(self._volume_osd_bar)
+
+        self._volume_osd_effect = QGraphicsOpacityEffect(self._volume_osd)
+        self._volume_osd_effect.setOpacity(0.0)
+        self._volume_osd.setGraphicsEffect(self._volume_osd_effect)
+        self._volume_osd_animation = QPropertyAnimation(
+            self._volume_osd_effect, b"opacity", self
+        )
+        self._volume_osd_animation.setDuration(190)
+        self._volume_osd_animation.setEasingCurve(QEasingCurve.OutCubic)
+        self._volume_osd_animation.finished.connect(self._on_volume_osd_animation_finished)
+        self._volume_osd_hiding = False
+        self._volume_osd.hide()
+
+    def _position_volume_osd(self):
+        if not self._volume_osd:
+            return
+        x = max(12, (self.width() - self._volume_osd.width()) // 2)
+        y = max(24, self.height() - self.CONTROLS_HEIGHT - self._volume_osd.height() - 24)
+        self._volume_osd.move(x, y)
+
+    def show_volume_indicator(self, value, muted=False):
+        value = max(0, min(125, int(value)))
+        self._volume_osd_title.setText("ЗВУК ВЫКЛЮЧЕН" if muted else "ГРОМКОСТЬ")
+        self._volume_osd_value.setText("OFF" if muted else f"{value}%")
+        self._volume_osd_bar.setValue(0 if muted else value)
+        self._position_volume_osd()
+        self._volume_osd_hiding = False
+        self._volume_osd_hide_timer.start(1050)
+        if not self._volume_osd.isVisible():
+            self._volume_osd.show()
+        self._volume_osd.raise_()
+        self._volume_osd_animation.stop()
+        self._volume_osd_animation.setStartValue(self._volume_osd_effect.opacity())
+        self._volume_osd_animation.setEndValue(1.0)
+        self._volume_osd_animation.start()
+
+    def _fade_volume_osd_out(self):
+        if not self._volume_osd.isVisible():
+            return
+        self._volume_osd_hiding = True
+        self._volume_osd_animation.stop()
+        self._volume_osd_animation.setStartValue(self._volume_osd_effect.opacity())
+        self._volume_osd_animation.setEndValue(0.0)
+        self._volume_osd_animation.start()
+
+    def _on_volume_osd_animation_finished(self):
+        if self._volume_osd_hiding and self._volume_osd_effect.opacity() <= 0.01:
+            self._volume_osd.hide()
+
+    def _handle_volume_wheel(self, delta):
+        self._wheel_delta_accum += int(delta)
+        notches = _wheel_notches(self._wheel_delta_accum)
+        if notches and self._volume_callback:
+            self._wheel_delta_accum -= notches * 120
+            self._volume_callback(notches * 5)
 
     def set_controls_overlay(self, overlay):
         self._controls_overlay = overlay
@@ -139,11 +332,19 @@ class FullscreenWindow(QWidget):
         self._cursor_poll_timer.start()
 
     def nativeEvent(self, eventType, message):
+        msg = _read_native_message(message)
+        if msg is not None and int(msg.message) == 0x020A:  # WM_MOUSEWHEEL
+            self._handle_volume_wheel(ctypes.c_short((int(msg.wParam) >> 16) & 0xFFFF).value)
+            return True, 0
         command = _native_media_volume_command(message)
         if command is not None and self._volume_callback:
             self._volume_callback(command)
             return True, 0
         return super().nativeEvent(eventType, message)
+
+    def wheelEvent(self, event):
+        self._handle_volume_wheel(event.angleDelta().y())
+        event.accept()
 
     def stop_mouse_tracking(self):
         self._cursor_poll_timer.stop()
@@ -153,6 +354,7 @@ class FullscreenWindow(QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        self._position_volume_osd()
         if self._controls_overlay:
             self._controls_overlay.setGeometry(
                 0,
@@ -390,6 +592,7 @@ class KraiMainWindow(QMainWindow):
             self.toggle_fullscreen,
             self.show_video_context_menu,
             self.engine.toggle_play_pause,
+            self.handle_media_key,
         )
         self.video_surface.setObjectName("VideoSurface")
         self.video_surface.setMinimumHeight(340)
@@ -1100,15 +1303,28 @@ class KraiMainWindow(QMainWindow):
     def handle_media_key(self, command):
         if command == "toggle":
             self.engine.toggle_play_pause()
-            return
+            return None
         if command == "mute":
             self.toggle_mute()
-            return
+            self._show_fullscreen_volume_osd()
+            return self.vol_slider.value()
         value = max(0, min(125, self.vol_slider.value() + int(command)))
         if value > 0 and self.engine.is_muted():
             self.engine.set_mute(False)
             self._sync_mute_buttons(False)
         self.vol_slider.setValue(value)
+        self._show_fullscreen_volume_osd()
+        return self.vol_slider.value()
+
+    def _show_fullscreen_volume_osd(self):
+        window = getattr(self, "_fullscreen_window", None)
+        if not window and getattr(self, "_visualizer_fullscreen", False):
+            window = getattr(self, "_visualizer_fullscreen_window", None)
+        if window:
+            window.show_volume_indicator(
+                self.vol_slider.value(),
+                muted=self.engine.is_muted(),
+            )
 
     def on_volume_changed(self, val: int):
         self.engine.set_volume(val)
