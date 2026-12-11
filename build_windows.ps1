@@ -154,7 +154,25 @@ if ($LASTEXITCODE -ne 0) { throw "Asset generation failed." }
     if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed." }
     $appExe = Join-Path $DistDir "KRAI_PLAYER\KRAI_PLAYER.exe"
     if (!(Test-Path $appExe)) { throw "PyInstaller did not create KRAI_PLAYER.exe." }
-    if (!(Test-Path (Join-Path $DistDir "KRAI_PLAYER\vlc\libvlc.dll"))) { throw "Bundled VLC libvlc.dll is missing from the application." }
+    $appVlcDir = Join-Path $DistDir "KRAI_PLAYER\vlc"
+
+if (Test-Path $appVlcDir) {
+    Remove-Item $appVlcDir -Recurse -Force
+}
+
+New-Item -ItemType Directory -Force -Path $appVlcDir | Out-Null
+
+Copy-Item -Path (Join-Path $VlcDir "*") -Destination $appVlcDir -Recurse -Force
+
+if (!(Test-Path (Join-Path $appVlcDir "libvlc.dll"))) {
+    throw "VLC copy failed: libvlc.dll is missing."
+}
+
+if (!(Test-Path (Join-Path $appVlcDir "plugins"))) {
+    throw "VLC copy failed: plugins folder is missing."
+}
+
+Write-Host "VLC runtime successfully copied into application." -ForegroundColor Green
 
     Write-Host "`n[7/7] Preparing Inno Setup and compiling the offline installer..." -ForegroundColor Yellow
     $iscc = Join-Path $InnoDir "ISCC.exe"
