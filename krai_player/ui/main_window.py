@@ -438,7 +438,6 @@ class KraiMainWindow(QMainWindow):
             ("video", "🎬   Видео"),
             ("music", "🎵   Музыка"),
             ("playlists", "≣   Плейлисты"),
-            ("library", "❖   Медиатека"),
             ("settings", "⚙   Настройки"),
         ]:
             btn = QPushButton(text)
@@ -507,7 +506,7 @@ class KraiMainWindow(QMainWindow):
         self.pages.addWidget(self._build_video_page())
         self.pages.addWidget(self._build_music_page())
         self.pages.addWidget(self._build_playlists_page())
-        self.pages.addWidget(self._build_library_page())
+        self._library_page = self._build_library_page()  # Internal catalog retained; no navigation tab.
         self.pages.addWidget(self._build_settings_page())
         right_col.addWidget(self.pages, 1)
 
@@ -729,6 +728,8 @@ class KraiMainWindow(QMainWindow):
         visualizer_row.addWidget(QLabel("Визуализация:"))
         self.visualizer_mode_combo = QComboBox()
         self.visualizer_mode_combo.addItem("Spectrum", "spectrum")
+        self.visualizer_mode_combo.addItem("Mirror Spectrum", "mirror")
+        self.visualizer_mode_combo.addItem("Circular Orbit", "circular")
         self.visualizer_mode_combo.addItem("Bass Pulse", "bass")
         self.visualizer_mode_combo.addItem("Liquid Waves", "liquid")
         saved_visualizer = self.db.get_setting("visualizer_mode", "spectrum")
@@ -803,6 +804,8 @@ class KraiMainWindow(QMainWindow):
         music_actions.addWidget(clear_queue_btn)
         rl.addLayout(music_actions)
         self.music_list = QListWidget()
+        self.music_list.setIconSize(QSize(44, 44))
+        self.music_list.setSpacing(4)
         self.music_list.setDragDropMode(QListWidget.InternalMove)
         self.music_list.setDefaultDropAction(Qt.MoveAction)
         self.music_list.setContextMenuPolicy(Qt.CustomContextMenu)
@@ -841,6 +844,8 @@ class KraiMainWindow(QMainWindow):
         self.pl_title_lbl = QLabel("Выберите плейлист")
         rl.addWidget(self.pl_title_lbl)
         self.playlist_tracks_list = QListWidget()
+        self.playlist_tracks_list.setIconSize(QSize(52, 52))
+        self.playlist_tracks_list.setSpacing(5)
         self.playlist_tracks_list.itemDoubleClicked.connect(self.on_playlist_track_double_clicked)
         rl.addWidget(self.playlist_tracks_list, 1)
         lay.addWidget(right, 1)
@@ -1305,8 +1310,8 @@ class KraiMainWindow(QMainWindow):
         self.db.set_setting("theme", theme_name)
 
     def switch_page(self, key: str):
-        mapping = {"home": 0, "video": 1, "music": 2, "playlists": 3, "library": 4, "settings": 5}
-        titles = {"home": "Главная", "video": "Видео", "music": "Музыка", "playlists": "Плейлисты", "library": "Медиатека", "settings": "Настройки"}
+        mapping = {"home": 0, "video": 1, "music": 2, "playlists": 3, "settings": 4}
+        titles = {"home": "Главная", "video": "Видео", "music": "Музыка", "playlists": "Плейлисты", "settings": "Настройки"}
         self.pages.setCurrentIndex(mapping.get(key, 0))
         self.page_header_lbl.setText(titles.get(key, "KRAI PLAYER"))
         for k, btn in self.nav_buttons.items():
@@ -1325,7 +1330,11 @@ class KraiMainWindow(QMainWindow):
 
         self.music_list.clear()
         for track in self.db.get_all_media("audio", search, sort_by, favorites_only):
-            it = QListWidgetItem(f"🎵  {track['title']} — {track['artist']} [{format_ms(track['duration_ms'])}]")
+            it = QListWidgetItem(f"{track['title']}  —  {track['artist']}    {format_ms(track['duration_ms'])}")
+            cover = track.get("poster_path", "")
+            if cover and os.path.isfile(cover):
+                it.setIcon(QIcon(QPixmap(cover).scaled(44, 44, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)))
+            it.setSizeHint(QSize(0, 58))
             it.setData(Qt.UserRole, track)
             self.music_list.addItem(it)
 
@@ -1987,7 +1996,11 @@ class KraiMainWindow(QMainWindow):
         self.pl_title_lbl.setText(f"Плейлист: {pl['name']}")
         self.playlist_tracks_list.clear()
         for item in self.db.get_playlist_items(pl["id"]):
-            li = QListWidgetItem(f"{item['title']} — {item['artist']}")
+            li = QListWidgetItem(f"{item['title']}  —  {item['artist']}")
+            cover = item.get("poster_path", "")
+            if cover and os.path.isfile(cover):
+                li.setIcon(QIcon(QPixmap(cover).scaled(52, 52, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)))
+            li.setSizeHint(QSize(0, 66))
             li.setData(Qt.UserRole, item)
             self.playlist_tracks_list.addItem(li)
 
