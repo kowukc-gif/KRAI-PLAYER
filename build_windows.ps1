@@ -187,7 +187,8 @@ __declspec(dllexport) DWORD RTSSHooksCompatibility = 0x00000000;
         [System.IO.File]::WriteAllText($BootloaderMain, $BootloaderSourceText, [System.Text.UTF8Encoding]::new($false))
     }
 
-    $VsWhere = Join-Path $env:ProgramFiles(x86) "Microsoft Visual Studio\Installer\vswhere.exe"
+    $ProgramFilesX86 = [Environment]::GetEnvironmentVariable("ProgramFiles(x86)")
+    $VsWhere = Join-Path $ProgramFilesX86 "Microsoft Visual Studio\Installer\vswhere.exe"
     if (!(Test-Path $VsWhere)) { throw "Visual Studio C++ Build Tools are required to build the RTSS-compatible bootloader." }
     $VsInstall = & $VsWhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
     if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($VsInstall)) {
@@ -233,6 +234,10 @@ if ($LASTEXITCODE -ne 0) { throw "Asset generation failed." }
     if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed." }
     $appExe = Join-Path $DistDir "KRAI_PLAYER\KRAI_PLAYER.exe"
     if (!(Test-Path $appExe)) { throw "PyInstaller did not create KRAI_PLAYER.exe." }
+
+    $PeVerify = 'import pefile,sys; pe=pefile.PE(sys.argv[1]); symbols=pe.DIRECTORY_ENTRY_EXPORT.symbols; symbol=next((item for item in symbols if item.name==b"RTSSHooksCompatibility"), None); assert symbol is not None, "RTSS compatibility export missing"; data=pe.get_data(symbol.address,4); assert len(data)==4 and int.from_bytes(data,"little")==0, "RTSS compatibility export has wrong value"; print("Verified RTSSHooksCompatibility export: 0")'
+    & $PythonExe -c $PeVerify $appExe
+    if ($LASTEXITCODE -ne 0) { throw "KRAI_PLAYER.exe is missing the RTSS compatibility export." }
     $appVlcDir = Join-Path $DistDir "KRAI_PLAYER\vlc"
 
 if (Test-Path $appVlcDir) {
