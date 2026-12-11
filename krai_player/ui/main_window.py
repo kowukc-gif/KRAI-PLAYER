@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
 from ..core.database import MediaDatabase
 from ..core.metadata import extract_metadata, classify_file, LibraryScannerWorker
 from ..core.engine import KraiPlaybackEngine, EQ_PRESETS
-from .theme import BLACK_NEON_QSS, THEME_NAMES, get_theme_stylesheet
+from .theme import BLACK_NEON_QSS, THEME_NAMES, get_theme_stylesheet, normalize_theme_name
 from .widgets import apply_neon_glow, format_ms, NeonVisualizerWidget, MediaPosterCard, NeonToast
 
 
@@ -153,7 +153,8 @@ class KraiMainWindow(QMainWindow):
         if os.path.exists(logo_path):
             self.setWindowIcon(QIcon(logo_path))
         self.setAcceptDrops(True)
-        saved_theme = self.db.get_setting("theme", "black_neon")
+        saved_theme = normalize_theme_name(self.db.get_setting("theme", "silver_glass"))
+        self.db.set_setting("theme", saved_theme)
         self.setStyleSheet(get_theme_stylesheet(saved_theme))
 
         self._build_ui()
@@ -592,11 +593,14 @@ class KraiMainWindow(QMainWindow):
         self.theme_combo = QComboBox()
         for theme_name, theme_label in THEME_NAMES.items():
             self.theme_combo.addItem(theme_label, theme_name)
-        current_theme = self.db.get_setting("theme", "black_neon")
+        current_theme = normalize_theme_name(self.db.get_setting("theme", "silver_glass"))
         theme_index = self.theme_combo.findData(current_theme)
         self.theme_combo.setCurrentIndex(theme_index if theme_index >= 0 else 0)
         self.theme_combo.currentIndexChanged.connect(self.on_theme_changed)
         theme_row.addWidget(self.theme_combo)
+        theme_hint = QLabel("5 цветовых тем · Silver по умолчанию · контрастный текст")
+        theme_hint.setStyleSheet("color: #C5CEDA;")
+        theme_row.addWidget(theme_hint)
         theme_row.addStretch()
         pl.addLayout(theme_row)
 
@@ -881,9 +885,7 @@ class KraiMainWindow(QMainWindow):
             self.dialog_add_item_to_playlist(track)
 
     def on_theme_changed(self, _index: int = -1):
-        theme_name = self.theme_combo.currentData()
-        if theme_name not in THEME_NAMES:
-            theme_name = "black_neon"
+        theme_name = normalize_theme_name(self.theme_combo.currentData())
         self.setStyleSheet(get_theme_stylesheet(theme_name))
         self.db.set_setting("theme", theme_name)
 
