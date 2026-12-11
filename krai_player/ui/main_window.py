@@ -645,6 +645,83 @@ class KraiMainWindow(QMainWindow):
         self.video_surface.setAttribute(Qt.WA_NativeWindow, True)
         lay.addWidget(self.video_surface, 3)
 
+        # A dedicated seek bar stays visible in the Video page while the
+        # shared transport bar is reserved for the Music page.
+        self.video_seek_panel = QFrame()
+        self.video_seek_panel.setObjectName("VideoSeekBar")
+        self.video_seek_panel.setFixedHeight(42)
+        self.video_seek_panel.setStyleSheet("""
+            QFrame#VideoSeekBar {
+                background: rgba(18, 25, 32, 218);
+                border: 1px solid rgba(210, 223, 234, 0.22);
+                border-radius: 9px;
+            }
+            QFrame#VideoSeekBar QLabel {
+                color: #DCE5EC;
+                background: transparent;
+                border: none;
+                font-size: 11px;
+                font-weight: 700;
+            }
+            QFrame#VideoSeekBar QSlider::groove:horizontal {
+                height: 6px;
+                background: rgba(157, 174, 187, 0.30);
+                border-radius: 3px;
+            }
+            QFrame#VideoSeekBar QSlider::sub-page:horizontal {
+                background: #AEBBC6;
+                border-radius: 3px;
+            }
+            QFrame#VideoSeekBar QSlider::add-page:horizontal {
+                background: rgba(157, 174, 187, 0.20);
+                border-radius: 3px;
+            }
+            QFrame#VideoSeekBar QSlider::handle:horizontal {
+                width: 14px;
+                margin: -5px 0;
+                border-radius: 7px;
+                background: #F3F6F8;
+                border: 1px solid #8797A4;
+            }
+            QFrame#VideoSeekBar QSlider::handle:horizontal:hover {
+                background: #FFFFFF;
+                border: 1px solid #D7E0E7;
+            }
+            QFrame#VideoSeekBar QSlider:disabled {
+                opacity: 0.45;
+            }
+        """)
+        video_seek_layout = QHBoxLayout(self.video_seek_panel)
+        video_seek_layout.setContentsMargins(13, 2, 13, 2)
+        video_seek_layout.setSpacing(10)
+
+        self.video_cur_time_lbl = QLabel("00:00")
+        self.video_cur_time_lbl.setObjectName("VideoSeekCurrentTime")
+        self.video_cur_time_lbl.setFixedWidth(52)
+        self.video_cur_time_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        video_seek_layout.addWidget(self.video_cur_time_lbl)
+
+        self.video_seek_slider = QSlider(Qt.Horizontal)
+        self.video_seek_slider.setObjectName("VideoSeekSlider")
+        self.video_seek_slider.setRange(0, 1000)
+        self.video_seek_slider.setEnabled(False)
+        self.video_seek_slider.setCursor(Qt.PointingHandCursor)
+        self.video_seek_slider.setToolTip("Перемотка фильма")
+        self.video_seek_slider.sliderPressed.connect(
+            lambda: setattr(self, "_is_seeking", True)
+        )
+        self.video_seek_slider.sliderMoved.connect(self.on_video_seek_moved)
+        self.video_seek_slider.sliderReleased.connect(self.on_video_seek_released)
+        video_seek_layout.addWidget(self.video_seek_slider, 1)
+
+        self.video_remaining_time_lbl = QLabel("−00:00")
+        self.video_remaining_time_lbl.setObjectName("VideoSeekRemainingTime")
+        self.video_remaining_time_lbl.setFixedWidth(56)
+        self.video_remaining_time_lbl.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        video_seek_layout.addWidget(self.video_remaining_time_lbl)
+
+        lay.addWidget(self.video_seek_panel)
+
         tools = QFrame()
         tools.setProperty("class", "GlassPanel")
         tl = QHBoxLayout(tools)
@@ -1813,6 +1890,12 @@ class KraiMainWindow(QMainWindow):
             self.seek_slider.setValue(value)
             if getattr(self, "fullscreen_seek_slider", None):
                 self.fullscreen_seek_slider.setValue(value)
+            if getattr(self, "video_seek_slider", None):
+                is_video = (self.engine.current_media_info or {}).get("media_type") == "video"
+                self.video_seek_slider.setEnabled(is_video)
+                if is_video:
+                    self.video_seek_slider.setValue(value)
+                    self._update_video_seek_labels(cur_ms, dur_ms)
         remaining_text = f"−{format_ms(max(0, dur_ms - cur_ms))}" if dur_ms > 0 else "−00:00"
         self.cur_time_lbl.setText(format_ms(cur_ms))
         self.tot_time_lbl.setText(remaining_text)
@@ -1851,6 +1934,13 @@ class KraiMainWindow(QMainWindow):
         self.video_meta_lbl.setText(f"🎬 {info.get('title', '')} {info.get('resolution', '')}")
         self.cur_time_lbl.setText("00:00")
         initial_duration = int(info.get("duration_ms", 0) or 0)
+        is_video = info.get("media_type") == "video"
+        if getattr(self, "video_seek_slider", None):
+            self.video_seek_slider.blockSignals(True)
+            self.video_seek_slider.setValue(0)
+            self.video_seek_slider.setEnabled(is_video and initial_duration > 0)
+            self.video_seek_slider.blockSignals(False)
+            self._update_video_seek_labels(0, initial_duration)
         initial_remaining = f"−{format_ms(initial_duration)}"
         self.tot_time_lbl.setText(initial_remaining)
         if getattr(self, "fullscreen_cur_time_lbl", None):
@@ -1867,6 +1957,29 @@ class KraiMainWindow(QMainWindow):
         dur = self.engine.get_duration_ms()
         if dur > 0:
             self.engine.seek_ms(int((self.seek_slider.value() / 1000.0) * dur))
+
+    def _update_video_seek_labels(self, position_ms: int, duration_ms: int):
+        position_ms = max(0, int(position_ms))
+        duration_ms = max(0, int(duration_ms))
+        self.video_cur_time_lbl.setText(format_ms(position_ms))
+        remaining_ms = max(0, duration_ms - position_ms)
+        self.video_remaining_time_lbl.setText(
+            f"−{format_ms(remaining_ms)}" if duration_ms > 0 else "−00:00"
+        )
+
+    def on_video_seek_moved(self, value: int):
+        duration = self.engine.get_duration_ms()
+        if duration > 0:
+            target_ms = int((int(value) / 1000.0) * duration)
+            self._update_video_seek_labels(target_ms, duration)
+
+    def on_video_seek_released(self):
+        self._is_seeking = False
+        duration = self.engine.get_duration_ms()
+        if duration > 0:
+            target_ms = int((self.video_seek_slider.value() / 1000.0) * duration)
+            self._update_video_seek_labels(target_ms, duration)
+            self.engine.seek_ms(target_ms)
 
     def _sync_mute_buttons(self, muted: bool):
         icon = "muted" if muted else "volume"
