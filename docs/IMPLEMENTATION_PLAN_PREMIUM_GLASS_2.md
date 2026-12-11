@@ -2,7 +2,7 @@
 
 Target branch: `feature/player-ui-upgrade`  
 Base branch: `main`  
-Status: approved scope / implementation plan only
+Status: implementation in progress / first feature set committed; Windows CI validation pending
 
 ## Non-negotiable safeguards
 
@@ -23,6 +23,18 @@ Status: approved scope / implementation plan only
 - Build: Windows installer is produced by `build_windows.ps1` and `.github/workflows/build-windows.yml`; the build bundles LibVLC.
 
 This is a plan based on the inspected feature-branch files. Some capabilities exist partially and should be completed/integrated rather than duplicated.
+
+## Implementation progress
+
+Committed to this feature branch:
+- Expanded shared Premium Glass styling and added Emerald Glass and Amber Glass skins; retained the legacy Premium/Ocean/Crimson theme IDs.
+- Added a 10-band equalizer preamp control and persistent user-named EQ presets. The DSP remains the real 10-band LibVLC equalizer; no unsupported 20-band processing is simulated.
+- Added a configurable hotkey editor with duplicate-combination validation and persistent mappings; existing default shortcuts remain the defaults.
+- Added A–B segment repeat controls for video playback.
+- Added favorites to media cards, a favorites-only library filter, and an additive SQLite migration that preserves existing media rows.
+- Added database regression tests for favorites and legacy database migration; wired them into the Windows workflow before the installer build.
+
+Not yet verified: GitHub Actions is still queued. These commits are not yet confirmed by a successful Windows build or interactive runtime smoke test.
 
 ## Delivery phases
 
