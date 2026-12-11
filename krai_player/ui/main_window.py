@@ -1458,6 +1458,8 @@ class KraiMainWindow(QMainWindow):
 
         self.pages.setCurrentIndex(mapping[key])
         self._current_page_key = key
+        # The global transport strip belongs to music playback, not the video library.
+        self.transport_bar.setVisible(key != "video")
         self.page_header_lbl.setText(titles[key])
         for k, btn in self.nav_buttons.items():
             btn.setProperty("active", "true" if k == key else "false")
