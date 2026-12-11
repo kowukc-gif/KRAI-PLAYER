@@ -16,7 +16,7 @@ from ..core.database import MediaDatabase
 from ..core.metadata import extract_metadata, classify_file, LibraryScannerWorker
 from ..core.engine import KraiPlaybackEngine, EQ_PRESETS
 from .theme import BLACK_NEON_QSS
-from .widgets import apply_neon_glow, format_ms, NeonVisualizerWidget, MediaPosterCard, NeonToast, PremiumIconButton
+from .widgets import apply_neon_glow, format_ms, NeonVisualizerWidget, NeonToast, PremiumIconButton
 
 
 def _read_native_message(message):
@@ -689,14 +689,40 @@ class KraiMainWindow(QMainWindow):
         tl.addWidget(fs_btn)
         lay.addWidget(tools)
 
-        self.video_scroll = QScrollArea()
-        self.video_scroll.setWidgetResizable(True)
-        self.video_scroll.setStyleSheet("border: none; background: transparent;")
-        vhost = QWidget()
-        self.video_grid = QGridLayout(vhost)
-        self.video_grid.setSpacing(14)
-        self.video_scroll.setWidget(vhost)
-        lay.addWidget(self.video_scroll, 2)
+        # Keep the video library as a compact, plain list instead of poster cards.
+        self.video_list = QListWidget()
+        self.video_list.setObjectName("VideoLibraryList")
+        self.video_list.setAlternatingRowColors(True)
+        self.video_list.setSelectionMode(QListWidget.SingleSelection)
+        self.video_list.setStyleSheet("""
+            QListWidget#VideoLibraryList {
+                background: rgba(13, 19, 25, 150);
+                border: 1px solid rgba(210, 223, 234, 0.18);
+                border-radius: 10px;
+                color: #E8EEF3;
+                padding: 6px;
+                outline: none;
+            }
+            QListWidget#VideoLibraryList::item {
+                min-height: 42px;
+                padding: 7px 12px;
+                border-bottom: 1px solid rgba(210, 223, 234, 0.08);
+            }
+            QListWidget#VideoLibraryList::item:alternate {
+                background: rgba(255, 255, 255, 0.025);
+            }
+            QListWidget#VideoLibraryList::item:selected {
+                background: rgba(164, 184, 199, 0.22);
+                color: #FFFFFF;
+                border: 1px solid rgba(220, 232, 241, 0.30);
+                border-radius: 6px;
+            }
+            QListWidget#VideoLibraryList::item:hover {
+                background: rgba(190, 207, 220, 0.10);
+            }
+        """)
+        self.video_list.itemDoubleClicked.connect(self._play_video_list_item)
+        lay.addWidget(self.video_list, 2)
         return page
 
     def _build_music_page(self) -> QWidget:
@@ -1530,7 +1556,7 @@ class KraiMainWindow(QMainWindow):
     def refresh_all_views(self):
         search = self.search_input.text()
         sort_by = self.sort_combo.currentData() or "added_at_desc"
-        self._populate_grid(self.video_grid, self.db.get_all_media("video", search, sort_by))
+        self._populate_video_list(self.db.get_all_media("video", search, sort_by))
 
         self.music_list.clear()
         source_tracks = (
@@ -1580,17 +1606,23 @@ class KraiMainWindow(QMainWindow):
         for f in self.db.get_watched_folders():
             self.folders_list.addItem(f)
 
-    def _populate_grid(self, grid: QGridLayout, items: list[dict]):
-        while grid.count():
-            child = grid.takeAt(0)
-            if child.widget():
-                child.widget().deleteLater()
-        for idx, item in enumerate(items):
-            card = MediaPosterCard(item)
-            card.play_requested.connect(self.play_media_item)
-            card.add_playlist_requested.connect(self.dialog_add_item_to_playlist)
-            card.change_cover_requested.connect(self.dialog_change_item_cover)
-            grid.addWidget(card, idx // 4, idx % 4)
+    def _populate_video_list(self, items: list[dict]):
+        self.video_list.clear()
+        for item in items:
+            title = item.get("title") or os.path.splitext(
+                os.path.basename(item.get("file_path", ""))
+            )[0] or "Без названия"
+            resolution = item.get("resolution") or item.get("codec") or "Видеофайл"
+            duration = format_ms(int(item.get("duration_ms", 0) or 0))
+            row = QListWidgetItem(f"▶   {title}    ·    {resolution}    ·    {duration}")
+            row.setData(Qt.UserRole, item)
+            row.setToolTip(item.get("file_path", ""))
+            self.video_list.addItem(row)
+
+    def _play_video_list_item(self, row: QListWidgetItem):
+        item = row.data(Qt.UserRole)
+        if item:
+            self.play_media_item(item)
 
     def save_current_progress(self):
         """Persist the active item's last position before a switch, pause or exit."""
