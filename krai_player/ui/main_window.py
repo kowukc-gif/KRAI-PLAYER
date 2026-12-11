@@ -1193,7 +1193,8 @@ class KraiMainWindow(QMainWindow):
 
     def show_video_context_menu(self, global_position):
         """Единое контекстное меню для оконного и полноэкранного видео."""
-        menu = QMenu(self)
+        menu_parent = self._fullscreen_video_window if self._is_fullscreen else self
+        menu = QMenu(menu_parent)
         play_action = menu.addAction("Пауза / Продолжить")
         menu.addSeparator()
 
