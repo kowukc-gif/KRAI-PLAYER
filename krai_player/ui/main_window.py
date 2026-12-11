@@ -110,8 +110,8 @@ class KraiMainWindow(QMainWindow):
             lbl.setPixmap(QPixmap(self.logo_path).scaled(42, 42, Qt.KeepAspectRatio, Qt.SmoothTransformation))
             brand.addWidget(lbl)
         krai_lbl = QLabel("KRAI PLAYER")
-        krai_lbl.setStyleSheet("font-size: 18px; font-weight: 900; color: #FFFFFF;")
-        apply_neon_glow(krai_lbl, "#C084FC", 16)
+        krai_lbl.setStyleSheet("font-size: 18px; font-weight: 900; color: #F3F6F8;")
+        apply_neon_glow(krai_lbl, "#C7D2DC", 12)
         brand.addWidget(krai_lbl)
         side_lay.addLayout(brand)
         side_lay.addSpacing(12)
@@ -217,7 +217,7 @@ class KraiMainWindow(QMainWindow):
         self.video_surface.setMinimumHeight(340)
         self._video_page = page
         self._video_page_layout = lay
-        self.video_surface.setStyleSheet("background-color: #000000; border: 1px solid rgba(168,85,247,0.4); border-radius: 12px;")
+        self.video_surface.setStyleSheet("background-color: #000000; border: 1px solid rgba(210,223,234,0.30); border-radius: 12px;")
         self.video_surface.setAttribute(Qt.WA_NativeWindow, True)
         lay.addWidget(self.video_surface, 3)
 
@@ -276,7 +276,7 @@ class KraiMainWindow(QMainWindow):
         self.music_title_lbl = QLabel("Выберите трек")
         self.music_title_lbl.setStyleSheet("font-size: 17px; font-weight: 800;")
         self.music_artist_lbl = QLabel("KRAI PLAYER")
-        self.music_artist_lbl.setStyleSheet("color: #C084FC;")
+        self.music_artist_lbl.setStyleSheet("color: #C7D2DC;")
         ll.addWidget(self.music_title_lbl)
         ll.addWidget(self.music_artist_lbl)
 
@@ -435,7 +435,7 @@ class KraiMainWindow(QMainWindow):
         self.now_title_lbl.setStyleSheet("font-weight: 800; color: #FFFFFF;")
         self.now_title_lbl.setFixedWidth(250)
         self.now_sub_lbl = QLabel("Выберите файл")
-        self.now_sub_lbl.setStyleSheet("color: #B794F4;")
+        self.now_sub_lbl.setStyleSheet("color: #AEBBC6;")
         self.now_sub_lbl.setFixedWidth(250)
         info.addWidget(self.now_title_lbl)
         info.addWidget(self.now_sub_lbl)
@@ -709,16 +709,16 @@ class KraiMainWindow(QMainWindow):
         menu = QMenu(self)
         menu.setStyleSheet("""
             QMenu {
-                background: #202334;
-                color: #F5F6FC;
-                border: 1px solid rgba(196,181,253,0.42);
+                background: #202831;
+                color: #EAF0F5;
+                border: 1px solid rgba(218,230,240,0.30);
                 border-radius: 10px;
                 padding: 7px;
             }
             QMenu::item { padding: 8px 28px 8px 14px; border-radius: 6px; }
-            QMenu::item:selected { background: #6550B8; color: white; }
+            QMenu::item:selected { background: #687784; color: white; }
             QMenu::item:disabled { color: #777B8D; }
-            QMenu::separator { height: 1px; background: #41465B; margin: 5px 8px; }
+            QMenu::separator { height: 1px; background: #4B5863; margin: 5px 8px; }
         """)
 
         play_action = menu.addAction("Пауза / Продолжить")
