@@ -41,6 +41,15 @@ class PlaybackProgressTests(unittest.TestCase):
         item = self.db.get_media_by_path(path)
         self.assertEqual(item["last_position_ms"], 0)
 
+    def test_position_survives_database_reopen(self):
+        path = self._add_media("resume.mp3", "audio")
+        self.db.update_playback_progress(path, 67_000, 180_000)
+        db_path = self.db.db_path
+        self.db.conn.close()
+        self.db = MediaDatabase(db_path)
+        item = self.db.get_media_by_path(path)
+        self.assertEqual(item["last_position_ms"], 67_000)
+
     def test_resume_setting_is_enabled_by_default(self):
         self.assertEqual(self.db.get_setting("resume_playback"), "1")
 
