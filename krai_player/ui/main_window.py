@@ -679,6 +679,10 @@ class KraiMainWindow(QMainWindow):
 
         self.video_scroll = QScrollArea()
         self.video_scroll.setWidgetResizable(True)
+        # Keep mouse-wheel scrolling for long libraries, but remove the distracting
+        # permanent scrollbar from the video workspace.
+        self.video_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.video_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.video_scroll.setStyleSheet("border: none; background: transparent;")
         vhost = QWidget()
         self.video_grid = QGridLayout(vhost)
