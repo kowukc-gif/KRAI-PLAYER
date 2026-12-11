@@ -1,3 +1,5 @@
+import re
+
 PREMIUM_SILVER_QSS = """
 QMainWindow, QWidget#CentralRoot {
     background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #11151A, stop:0.52 #1B2027, stop:1 #0D1116);
@@ -126,3 +128,152 @@ QToolTip { background: #252F38; color: #F5F8FA; border: 1px solid rgba(218,230,2
 """
 # Keep the old symbol as a compatibility alias for existing imports.
 BLACK_NEON_QSS = PREMIUM_SILVER_QSS
+
+
+# User-selectable interface palettes. Values are RGB triples.
+PALETTE_OPTIONS = (
+    ("Серебро", "silver"),
+    ("Полночный синий", "midnight"),
+    ("Изумруд", "emerald"),
+    ("Бордовый", "crimson"),
+    ("Фиолетовый", "violet"),
+    ("Графит", "graphite"),
+    ("Золото", "gold"),
+    ("Арктика", "arctic"),
+    ("Рубин", "ruby"),
+    ("Океан", "ocean"),
+)
+
+GRADIENT_OPTIONS = (
+    ("Диагональный", "diagonal"),
+    ("Вертикальный", "vertical"),
+    ("Горизонтальный", "horizontal"),
+    ("Обратный", "reverse"),
+    ("Мягкий", "soft"),
+)
+
+_PALETTE_COLORS = {
+    "silver":   {"bg": ((17, 21, 26), (27, 32, 39), (13, 17, 22)), "accent": (174, 187, 198)},
+    "midnight": {"bg": ((10, 18, 30), (18, 32, 49), (7, 13, 23)), "accent": (89, 151, 226)},
+    "emerald":  {"bg": ((9, 25, 22), (18, 42, 36), (7, 17, 15)), "accent": (76, 190, 145)},
+    "crimson":  {"bg": ((28, 13, 19), (49, 21, 30), (17, 8, 13)), "accent": (225, 93, 112)},
+    "violet":   {"bg": ((22, 14, 32), (36, 22, 52), (14, 9, 22)), "accent": (169, 126, 230)},
+    "graphite": {"bg": ((17, 21, 25), (30, 37, 43), (10, 13, 17)), "accent": (164, 174, 184)},
+    "gold":     {"bg": ((27, 21, 12), (48, 36, 18), (16, 12, 6)), "accent": (218, 174, 95)},
+    "arctic":   {"bg": ((9, 23, 29), (17, 40, 49), (6, 16, 21)), "accent": (76, 196, 211)},
+    "ruby":     {"bg": ((29, 11, 18), (51, 17, 28), (18, 7, 12)), "accent": (239, 84, 108)},
+    "ocean":    {"bg": ((8, 21, 29), (15, 37, 49), (6, 14, 20)), "accent": (67, 158, 191)},
+}
+
+_GRADIENT_DIRECTIONS = {
+    "diagonal": ("0", "0", "1", "1"),
+    "vertical": ("0", "0", "0", "1"),
+    "horizontal": ("0", "0", "1", "0"),
+    "reverse": ("1", "0", "0", "1"),
+    "soft": ("0.12", "0", "0.88", "1"),
+}
+
+
+def _mix_color(first, second, amount):
+    amount = max(0.0, min(1.0, float(amount)))
+    return tuple(
+        round(first[index] * (1.0 - amount) + second[index] * amount)
+        for index in range(3)
+    )
+
+
+def _hex_color(rgb):
+    return "#{:02X}{:02X}{:02X}".format(*rgb)
+
+
+def _rgba_color(rgb, alpha):
+    return "rgba({},{},{},{:.2f})".format(*rgb, alpha)
+
+
+def build_theme_qss(palette_key="silver", gradient_key="diagonal"):
+    """Build the full application stylesheet for the selected palette and gradient."""
+    palette = _PALETTE_COLORS.get(palette_key, _PALETTE_COLORS["silver"])
+    bg0, bg1, bg2 = palette["bg"]
+    accent = palette["accent"]
+    accent_bright = _mix_color(accent, (255, 255, 255), 0.52)
+    accent_soft = _mix_color(accent, bg1, 0.32)
+    accent_deep = _mix_color(accent, bg2, 0.78)
+    panel0 = _mix_color(bg1, accent, 0.18)
+    panel1 = _mix_color(bg1, bg2, 0.20)
+    panel2 = _mix_color(bg2, accent, 0.08)
+    transport0 = _mix_color(bg1, accent, 0.20)
+    transport1 = _mix_color(bg2, accent, 0.12)
+    button_top = _mix_color(accent, (245, 250, 255), 0.54)
+    button_mid = _mix_color(accent, bg1, 0.42)
+    button_low = _mix_color(accent, bg2, 0.73)
+    button_bottom = _mix_color(bg2, accent, 0.10)
+    primary_top = _mix_color(accent, (255, 255, 255), 0.80)
+    primary_hi = _mix_color(accent, (238, 245, 250), 0.48)
+    primary_mid = accent
+    primary_bottom = _mix_color(accent, bg2, 0.42)
+    secondary_top = _mix_color(accent, bg1, 0.48)
+    secondary_mid = _mix_color(accent, bg1, 0.22)
+
+    replacements = {
+        "#11151A": _hex_color(bg0),
+        "#1B2027": _hex_color(bg1),
+        "#0D1116": _hex_color(bg2),
+        "#252C34": _hex_color(_mix_color(bg1, accent, 0.18)),
+        "#171D24": _hex_color(_mix_color(bg1, bg2, 0.38)),
+        "#11161C": _hex_color(bg2),
+        "rgba(75,85,96,0.42)": _rgba_color(panel0, 0.42),
+        "rgba(47,55,64,0.78)": _rgba_color(panel1, 0.78),
+        "rgba(27,33,40,0.86)": _rgba_color(panel2, 0.86),
+        "rgba(62,73,84,0.80)": _rgba_color(transport0, 0.80),
+        "rgba(34,43,53,0.78)": _rgba_color(transport1, 0.78),
+        "rgba(19,26,34,0.76)": _rgba_color(bg2, 0.76),
+        "rgba(132,146,159,0.76)": _rgba_color(button_top, 0.76),
+        "rgba(83,97,111,0.72)": _rgba_color(button_mid, 0.72),
+        "rgba(52,63,74,0.78)": _rgba_color(button_low, 0.78),
+        "rgba(35,44,54,0.82)": _rgba_color(button_bottom, 0.82),
+        "rgba(159,174,187,0.82)": _rgba_color(accent_bright, 0.82),
+        "rgba(94,109,123,0.78)": _rgba_color(button_mid, 0.78),
+        "rgba(52,64,76,0.82)": _rgba_color(button_low, 0.82),
+        "rgba(244,248,251,0.94)": _rgba_color(primary_top, 0.94),
+        "rgba(201,213,223,0.88)": _rgba_color(primary_hi, 0.88),
+        "rgba(140,155,168,0.82)": _rgba_color(primary_mid, 0.82),
+        "rgba(83,99,113,0.90)": _rgba_color(primary_bottom, 0.90),
+        "rgba(145,160,174,0.72)": _rgba_color(secondary_top, 0.72),
+        "rgba(75,87,99,0.80)": _rgba_color(secondary_mid, 0.80),
+        "rgba(150,165,178,0.84)": _rgba_color(button_top, 0.84),
+        "rgba(86,102,116,0.79)": _rgba_color(button_mid, 0.79),
+        "rgba(51,63,75,0.82)": _rgba_color(button_low, 0.82),
+        "rgba(28,38,48,0.86)": _rgba_color(button_bottom, 0.86),
+        "rgba(193,207,220,0.28)": _rgba_color(accent, 0.28),
+        "rgba(111,128,145,0.12)": _rgba_color(accent_deep, 0.12),
+        "rgba(218,229,239,0.09)": _rgba_color(accent, 0.09),
+        "rgba(125,143,159,0.72)": _rgba_color(accent, 0.72),
+        "rgba(190,203,214,0.38)": _rgba_color(accent, 0.38),
+        "rgba(218,230,240,0.68)": _rgba_color(accent_bright, 0.68),
+        "#AEBBC6": _hex_color(accent),
+        "#C7D2DC": _hex_color(accent_bright),
+        "#C7D3DE": _hex_color(accent_bright),
+        "#DCE5ED": _hex_color(accent_bright),
+        "#8796A3": _hex_color(accent),
+        "#8493A0": _hex_color(accent),
+        "#E5EBF0": _hex_color(accent_bright),
+        "#586875": _hex_color(accent_soft),
+        "#687784": _hex_color(accent_soft),
+        "#3D4852": _hex_color(_mix_color(bg1, accent, 0.18)),
+        "#29323B": _hex_color(_mix_color(bg0, accent, 0.14)),
+        "#82909C": _hex_color(_mix_color(accent, bg1, 0.38)),
+    }
+
+    qss = PREMIUM_SILVER_QSS
+    for old, new in replacements.items():
+        qss = qss.replace(old, new)
+
+    x1, y1, x2, y2 = _GRADIENT_DIRECTIONS.get(
+        gradient_key, _GRADIENT_DIRECTIONS["diagonal"]
+    )
+    qss = re.sub(
+        r"qlineargradient\(x1:[^,]+,\s*y1:[^,]+,\s*x2:[^,]+,\s*y2:[^)]+\)",
+        f"qlineargradient(x1:{x1}, y1:{y1}, x2:{x2}, y2:{y2}",
+        qss,
+    )
+    return qss
