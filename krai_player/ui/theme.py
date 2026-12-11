@@ -185,6 +185,23 @@ QPushButton[class="TransportBtn"]:pressed {{
     background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #303946,stop:1 #778493);
     border-top-color: rgba(0,0,0,0.65);
 }}
+QPushButton#RepeatModeButton:checked {{
+    background: qlineargradient(x1:0,y1:0,x2:0,y2:1,
+        stop:0 #FFFFFF, stop:0.18 #E2E8EF, stop:0.48 #AAB5C2,
+        stop:0.53 #788594, stop:1 #35404D);
+    color: #FFFFFF;
+    border: 1px solid rgba(255,255,255,0.96);
+    border-top: 2px solid #FFFFFF;
+    border-bottom: 2px solid #202833;
+}}
+QPushButton#RepeatModeButton:checked:hover {{
+    background: qlineargradient(x1:0,y1:0,x2:0,y2:1,
+        stop:0 #FFFFFF, stop:0.35 #F1F5F9, stop:1 #657283);
+}}
+QPushButton#RepeatModeButton[repeatMode="one"] {{
+    color: #FFFFFF;
+    font-size: 15px;
+}}
 QPushButton[class="PlayHeroBtn"] {{
     background: qlineargradient(x1:0,y1:0,x2:0,y2:1,
         stop:0 #FFFFFF, stop:0.12 #E7ECF2, stop:0.46 #AAB5C2,
