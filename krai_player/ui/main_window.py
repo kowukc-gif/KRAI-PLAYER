@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
 from ..core.database import MediaDatabase
 from ..core.metadata import extract_metadata, classify_file, LibraryScannerWorker
 from ..core.engine import KraiPlaybackEngine, EQ_PRESETS
-from .theme import BLACK_NEON_QSS
+from .theme import BLACK_NEON_QSS, PALETTE_OPTIONS, GRADIENT_OPTIONS, build_theme_qss
 from .widgets import apply_neon_glow, format_ms, NeonVisualizerWidget, NeonToast, PremiumIconButton
 
 
@@ -986,6 +986,34 @@ class KraiMainWindow(QMainWindow):
         crossfade_hint.setStyleSheet("color: #AEBBC6; font-size: 11px;")
         pl.addWidget(crossfade_hint)
 
+        palette_row = QHBoxLayout()
+        palette_row.addWidget(QLabel("Цветовая палитра:"))
+        self.palette_combo = QComboBox()
+        self.palette_combo.setToolTip("Выберите одну из 10 цветовых палитр KRAI PLAYER")
+        for label, key in PALETTE_OPTIONS:
+            self.palette_combo.addItem(label, key)
+        saved_palette = self.db.get_setting("ui_palette", "silver")
+        palette_index = self.palette_combo.findData(saved_palette)
+        self.palette_combo.setCurrentIndex(max(0, palette_index))
+        self.palette_combo.currentIndexChanged.connect(self.apply_ui_scale)
+        palette_row.addWidget(self.palette_combo)
+        palette_row.addStretch()
+        pl.addLayout(palette_row)
+
+        gradient_row = QHBoxLayout()
+        gradient_row.addWidget(QLabel("Стиль градиента:"))
+        self.gradient_combo = QComboBox()
+        self.gradient_combo.setToolTip("Изменяет направление градиентов интерфейса")
+        for label, key in GRADIENT_OPTIONS:
+            self.gradient_combo.addItem(label, key)
+        saved_gradient = self.db.get_setting("ui_gradient", "diagonal")
+        gradient_index = self.gradient_combo.findData(saved_gradient)
+        self.gradient_combo.setCurrentIndex(max(0, gradient_index))
+        self.gradient_combo.currentIndexChanged.connect(self.apply_ui_scale)
+        gradient_row.addWidget(self.gradient_combo)
+        gradient_row.addStretch()
+        pl.addLayout(gradient_row)
+
         sc_row = QHBoxLayout()
         sc_row.addWidget(QLabel("Масштабирование интерфейса:"))
         self.scale_combo = QComboBox()
@@ -1502,12 +1530,22 @@ class KraiMainWindow(QMainWindow):
             scale = 1.0
         scale = max(0.10, min(1.30, scale))
         self.db.set_setting("ui_scale", f"{scale:.2f}")
-        # Scale the dimensions and typography in the app theme, not just the
-        # combo-box label. Rebuild from the original QSS to avoid cumulative scaling.
+        palette_key = (
+            self.palette_combo.currentData()
+            if getattr(self, "palette_combo", None) else "silver"
+        ) or "silver"
+        gradient_key = (
+            self.gradient_combo.currentData()
+            if getattr(self, "gradient_combo", None) else "diagonal"
+        ) or "diagonal"
+        self.db.set_setting("ui_palette", str(palette_key))
+        self.db.set_setting("ui_gradient", str(gradient_key))
+        # Rebuild from the original palette template to avoid cumulative scaling.
+        base_qss = build_theme_qss(str(palette_key), str(gradient_key))
         scaled_qss = re.sub(
-            r"(?<![\w.])(\d+(?:\.\d+)?)px",
+            r"(?<![\\w.])(\\d+(?:\\.\\d+)?)px",
             lambda match: f"{float(match.group(1)) * scale:.2f}px",
-            BLACK_NEON_QSS,
+            base_qss,
         )
         self.setStyleSheet(scaled_qss)
 
