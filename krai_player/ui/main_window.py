@@ -980,7 +980,7 @@ class KraiMainWindow(QMainWindow):
 
     def play_media_item(self, item: dict, queue: list[dict] | None = None):
         requested_path = os.path.normpath(item["file_path"])
-        if self.engine.current_path and os.path.normpath(self.engine.current_path) != requested_path:
+        if self.engine.current_path:
             self._save_playback_progress()
         if queue is not None:
             self.play_queue = queue
@@ -998,7 +998,7 @@ class KraiMainWindow(QMainWindow):
             resume_box.setWindowTitle("Продолжить воспроизведение")
             resume_box.setText(f"Продолжить «{db_item.get('title', os.path.basename(db_item['file_path']))}» с места остановки ({format_ms(resume_ms)})?")
             continue_button = resume_box.addButton("Продолжить", QMessageBox.AcceptRole)
-            start_button = resume_box.addButton("С начала", QMessageBox.DestructiveRole)
+            resume_box.addButton("С начала", QMessageBox.DestructiveRole)
             resume_box.setDefaultButton(continue_button)
             resume_box.exec()
             if resume_box.clickedButton() != continue_button:
