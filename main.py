@@ -50,7 +50,7 @@ def _forward_to_running_instance(paths: list[str]) -> bool:
     socket.connectToServer("KRAI_PLAYER_SINGLE_INSTANCE")
     if not socket.waitForConnected(700):
         return False
-    payload = json.dumps({"paths": paths}, ensure_ascii=False).encode("utf-8") + b"\\n"
+    payload = json.dumps({"paths": paths}, ensure_ascii=False).encode("utf-8") + b"\n"
     socket.write(payload)
     socket.flush()
     delivered = socket.waitForBytesWritten(1200)
