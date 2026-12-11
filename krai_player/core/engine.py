@@ -97,6 +97,11 @@ class KraiPlaybackEngine(QObject):
             ]
             self.instance = vlc.Instance(args)
             self.player = self.instance.media_player_new()
+            # The video surface is embedded in Qt. Let Qt receive mouse and
+            # keyboard events so double-click, right-click menus and shortcuts
+            # work instead of being consumed by LibVLC's native video input.
+            self.player.video_set_mouse_input(False)
+            self.player.video_set_key_input(False)
             self.equalizer = vlc.libvlc_audio_equalizer_new()
             self._apply_equalizer()
         except Exception as exc:
