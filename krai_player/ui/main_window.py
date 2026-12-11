@@ -6,7 +6,8 @@ from PySide6.QtGui import QIcon, QPixmap, QKeySequence, QShortcut, QDragEnterEve
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QFrame, QStackedWidget, QLineEdit, QComboBox, QSlider, QFileDialog,
-    QScrollArea, QGridLayout, QListWidget, QListWidgetItem, QInputDialog, QCheckBox
+    QScrollArea, QGridLayout, QListWidget, QListWidgetItem, QInputDialog, QCheckBox,
+    QMenu
 )
 from ..core.database import MediaDatabase
 from ..core.metadata import extract_metadata, classify_file, LibraryScannerWorker
@@ -205,6 +206,8 @@ class KraiMainWindow(QMainWindow):
         self.video_surface.setMinimumHeight(340)
         self.video_surface.setStyleSheet("background-color: #000000; border: 1px solid rgba(168,85,247,0.4); border-radius: 12px;")
         self.video_surface.setAttribute(Qt.WA_NativeWindow, True)
+        self.video_surface.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.video_surface.customContextMenuRequested.connect(self.show_video_context_menu)
         lay.addWidget(self.video_surface, 3)
 
         tools = QFrame()
@@ -240,6 +243,59 @@ class KraiMainWindow(QMainWindow):
         fs_btn.clicked.connect(self.toggle_fullscreen)
         tl.addWidget(fs_btn)
         lay.addWidget(tools)
+
+        picture = QFrame()
+        picture.setProperty("class", "GlassPanel")
+        picture_row = QHBoxLayout(picture)
+        picture_row.setContentsMargins(10, 6, 10, 6)
+
+        picture_row.addWidget(QLabel("Кадр:"))
+        frame_btn = QPushButton("Следующий кадр")
+        frame_btn.setProperty("class", "NeonSecondary")
+        frame_btn.clicked.connect(self.engine.step_frame)
+        picture_row.addWidget(frame_btn)
+
+        snapshot_btn = QPushButton("Снимок")
+        snapshot_btn.setProperty("class", "NeonSecondary")
+        snapshot_btn.clicked.connect(self.save_video_snapshot)
+        picture_row.addWidget(snapshot_btn)
+
+        picture_row.addSpacing(8)
+        picture_row.addWidget(QLabel("Соотношение:"))
+        self.aspect_combo = QComboBox()
+        for label, value in [("Авто", ""), ("16:9", "16:9"), ("4:3", "4:3"), ("1:1", "1:1"), ("2.35:1", "2.35:1")]:
+            self.aspect_combo.addItem(label, value)
+        self.aspect_combo.currentIndexChanged.connect(lambda: self.engine.set_video_aspect_ratio(self.aspect_combo.currentData() or None))
+        picture_row.addWidget(self.aspect_combo)
+
+        picture_row.addWidget(QLabel("Масштаб:"))
+        self.zoom_combo = QComboBox()
+        for label, value in [("Авто", 0.0), ("50%", 0.5), ("100%", 1.0), ("150%", 1.5), ("200%", 2.0)]:
+            self.zoom_combo.addItem(label, value)
+        self.zoom_combo.currentIndexChanged.connect(lambda: self.engine.set_video_scale(float(self.zoom_combo.currentData() or 0.0)))
+        picture_row.addWidget(self.zoom_combo)
+        picture_row.addStretch()
+        lay.addWidget(picture)
+
+        adjustments = QFrame()
+        adjustments.setProperty("class", "GlassPanel")
+        adj_row = QHBoxLayout(adjustments)
+        adj_row.setContentsMargins(10, 4, 10, 4)
+        self.video_adjustment_sliders = {}
+        for key, label in [("brightness", "Яркость"), ("contrast", "Контраст"), ("saturation", "Насыщенность")]:
+            adj_row.addWidget(QLabel(label))
+            slider = QSlider(Qt.Horizontal)
+            slider.setRange(50, 150)
+            slider.setValue(100)
+            slider.setFixedWidth(105)
+            slider.valueChanged.connect(lambda value, name=key: self.engine.set_video_adjustment(name, value / 100.0))
+            adj_row.addWidget(slider)
+            self.video_adjustment_sliders[key] = slider
+        reset_picture_btn = QPushButton("Сбросить")
+        reset_picture_btn.setProperty("class", "NeonSecondary")
+        reset_picture_btn.clicked.connect(self.reset_video_picture)
+        adj_row.addWidget(reset_picture_btn)
+        lay.addWidget(adjustments)
 
         self.video_scroll = QScrollArea()
         self.video_scroll.setWidgetResizable(True)
@@ -509,6 +565,15 @@ class KraiMainWindow(QMainWindow):
         QShortcut(QKeySequence(Qt.Key_Down), self, activated=lambda: self.vol_slider.setValue(max(0, self.vol_slider.value() - 5)))
         QShortcut(QKeySequence("M"), self, activated=self.toggle_mute)
         QShortcut(QKeySequence("F"), self, activated=self.toggle_fullscreen)
+        QShortcut(QKeySequence("Ctrl+Right"), self, activated=lambda: self.engine.seek_relative_ms(60000))
+        QShortcut(QKeySequence("Ctrl+Left"), self, activated=lambda: self.engine.seek_relative_ms(-60000))
+        QShortcut(QKeySequence("Alt+Right"), self, activated=self.engine.step_frame)
+        QShortcut(QKeySequence("Alt+Left"), self, activated=lambda: self.engine.seek_relative_ms(-40))
+        QShortcut(QKeySequence("Ctrl+Shift+S"), self, activated=self.save_video_snapshot)
+        QShortcut(QKeySequence("["), self, activated=lambda: self.engine.adjust_subtitle_delay(-50000))
+        QShortcut(QKeySequence("]"), self, activated=lambda: self.engine.adjust_subtitle_delay(50000))
+        QShortcut(QKeySequence("Ctrl+["), self, activated=lambda: self.engine.adjust_audio_delay(-50000))
+        QShortcut(QKeySequence("Ctrl+]"), self, activated=lambda: self.engine.adjust_audio_delay(50000))
         QShortcut(QKeySequence(Qt.Key_Escape), self, activated=self.exit_fullscreen)
 
     def _restore_saved_settings(self):
@@ -683,6 +748,65 @@ class KraiMainWindow(QMainWindow):
         path, _ = QFileDialog.getOpenFileName(self, "Субтитры", "", "Субтитры (*.srt *.ass *.ssa *.sub *.vtt)")
         if path and self.engine.add_subtitle_file(path):
             NeonToast(self, f"Субтитры подключены: {os.path.basename(path)}")
+
+    def save_video_snapshot(self):
+        if not self.engine.current_path:
+            NeonToast(self, "Сначала откройте видео", is_error=True)
+            return
+        default_name = os.path.splitext(os.path.basename(self.engine.current_path))[0] + "_snapshot.png"
+        path, _ = QFileDialog.getSaveFileName(self, "Сохранить кадр", default_name, "PNG (*.png);;JPEG (*.jpg *.jpeg)")
+        if path:
+            if self.engine.take_snapshot(path):
+                NeonToast(self, f"Кадр сохранён: {os.path.basename(path)}")
+            else:
+                NeonToast(self, "Не удалось сделать снимок кадра", is_error=True)
+
+    def reset_video_picture(self):
+        self.engine.reset_video_adjustments()
+        for slider in self.video_adjustment_sliders.values():
+            slider.blockSignals(True)
+            slider.setValue(100)
+            slider.blockSignals(False)
+        self.aspect_combo.setCurrentIndex(0)
+        self.zoom_combo.setCurrentIndex(0)
+
+    def show_video_context_menu(self, position):
+        menu = QMenu(self)
+        play_action = menu.addAction("Пауза / Продолжить")
+        menu.addSeparator()
+        forward_action = menu.addAction("Перемотать вперёд 10 секунд")
+        back_action = menu.addAction("Перемотать назад 10 секунд")
+        frame_action = menu.addAction("Следующий кадр")
+        menu.addSeparator()
+        snapshot_action = menu.addAction("Сохранить снимок кадра…")
+        menu.addSeparator()
+        subtitle_plus = menu.addAction("Субтитры: задержка +50 мс")
+        subtitle_minus = menu.addAction("Субтитры: задержка −50 мс")
+        audio_plus = menu.addAction("Аудио: задержка +50 мс")
+        audio_minus = menu.addAction("Аудио: задержка −50 мс")
+        menu.addSeparator()
+        fullscreen_action = menu.addAction("Полный экран / Оконный режим")
+        chosen = menu.exec(self.video_surface.mapToGlobal(position))
+        if chosen == play_action:
+            self.engine.toggle_play_pause()
+        elif chosen == forward_action:
+            self.engine.seek_relative_ms(10000)
+        elif chosen == back_action:
+            self.engine.seek_relative_ms(-10000)
+        elif chosen == frame_action:
+            self.engine.step_frame()
+        elif chosen == snapshot_action:
+            self.save_video_snapshot()
+        elif chosen == subtitle_plus:
+            self.engine.adjust_subtitle_delay(50000)
+        elif chosen == subtitle_minus:
+            self.engine.adjust_subtitle_delay(-50000)
+        elif chosen == audio_plus:
+            self.engine.adjust_audio_delay(50000)
+        elif chosen == audio_minus:
+            self.engine.adjust_audio_delay(-50000)
+        elif chosen == fullscreen_action:
+            self.toggle_fullscreen()
 
     def toggle_fullscreen(self):
         if self._is_fullscreen:
