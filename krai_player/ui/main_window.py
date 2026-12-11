@@ -1235,7 +1235,35 @@ class KraiMainWindow(QMainWindow):
             action.setCheckable(True)
             action.setChecked(index == self.sub_track_combo.currentIndex())
             action.setData(self.sub_track_combo.itemData(index))
+        subtitle_menu.addSeparator()
+        subtitle_off_action = subtitle_menu.addAction("Отключить субтитры")
+        subtitle_off_action.setCheckable(True)
+        subtitle_off_action.setChecked(self.engine.get_current_subtitle_track() == -1)
         load_subtitle_action = menu.addAction("Загрузить внешний файл SRT/ASS…")
+
+        aspect_menu = menu.addMenu("Соотношение сторон")
+        aspect_actions = []
+        for index in range(self.aspect_combo.count()):
+            action = aspect_menu.addAction(self.aspect_combo.itemText(index))
+            action.setCheckable(True)
+            action.setChecked(index == self.aspect_combo.currentIndex())
+            aspect_actions.append(action)
+
+        scale_menu = menu.addMenu("Масштаб видео")
+        scale_actions = []
+        for index in range(self.zoom_combo.count()):
+            action = scale_menu.addAction(self.zoom_combo.itemText(index))
+            action.setCheckable(True)
+            action.setChecked(index == self.zoom_combo.currentIndex())
+            scale_actions.append(action)
+
+        speed_menu = menu.addMenu("Скорость воспроизведения")
+        speed_actions = []
+        for index in range(self.rate_combo.count()):
+            action = speed_menu.addAction(self.rate_combo.itemText(index))
+            action.setCheckable(True)
+            action.setChecked(index == self.rate_combo.currentIndex())
+            speed_actions.append(action)
 
         menu.addSeparator()
         forward_action = menu.addAction("Перемотать вперёд 10 секунд")
@@ -1243,6 +1271,11 @@ class KraiMainWindow(QMainWindow):
         frame_action = menu.addAction("Следующий кадр")
         menu.addSeparator()
         snapshot_action = menu.addAction("Сохранить снимок кадра…")
+        reset_picture_action = menu.addAction("Сбросить настройки изображения")
+        menu.addSeparator()
+        ab_start_action = menu.addAction("Повтор A–B: отметить начало")
+        ab_end_action = menu.addAction("Повтор A–B: отметить конец")
+        ab_clear_action = menu.addAction("Повтор A–B: отключить")
         menu.addSeparator()
         subtitle_plus = menu.addAction("Субтитры: задержка +50 мс")
         subtitle_minus = menu.addAction("Субтитры: задержка −50 мс")
@@ -1258,8 +1291,19 @@ class KraiMainWindow(QMainWindow):
             self.audio_track_combo.setCurrentIndex(audio_menu.actions().index(chosen))
         elif chosen in subtitle_menu.actions():
             self.sub_track_combo.setCurrentIndex(subtitle_menu.actions().index(chosen))
+        elif chosen == subtitle_off_action:
+            self.engine.set_subtitle_track(-1)
+            subtitle_index = self.sub_track_combo.findData(-1)
+            if subtitle_index >= 0:
+                self.sub_track_combo.setCurrentIndex(subtitle_index)
         elif chosen == load_subtitle_action:
             self.dialog_load_subtitle()
+        elif chosen in aspect_actions:
+            self.aspect_combo.setCurrentIndex(aspect_actions.index(chosen))
+        elif chosen in scale_actions:
+            self.zoom_combo.setCurrentIndex(scale_actions.index(chosen))
+        elif chosen in speed_actions:
+            self.rate_combo.setCurrentIndex(speed_actions.index(chosen))
         elif chosen == forward_action:
             self.engine.seek_relative_ms(10000)
         elif chosen == back_action:
@@ -1268,6 +1312,14 @@ class KraiMainWindow(QMainWindow):
             self.engine.step_frame()
         elif chosen == snapshot_action:
             self.save_video_snapshot()
+        elif chosen == reset_picture_action:
+            self.reset_video_picture()
+        elif chosen == ab_start_action:
+            self.mark_ab_loop_start()
+        elif chosen == ab_end_action:
+            self.mark_ab_loop_end()
+        elif chosen == ab_clear_action:
+            self.clear_ab_loop()
         elif chosen == subtitle_plus:
             self.engine.adjust_subtitle_delay(50000)
         elif chosen == subtitle_minus:
