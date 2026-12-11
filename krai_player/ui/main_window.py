@@ -24,26 +24,26 @@ class WinampMiniPlayer(QWidget):
         self.setWindowTitle("KRAI PLAYER — Mini")
         self.setFixedSize(390, 142)
         self.setStyleSheet("""
-            QWidget { background: #191622; color: #F4F0FA; }
-            QLabel { color: #F4F0FA; }
+            QWidget { background: #111A26; color: #F4F7FB; }
+            QLabel { color: #F4F7FB; }
             QPushButton {
-                background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #51485F,stop:1 #292432);
-                color: #FFFFFF; border: 1px solid rgba(225,213,246,0.28);
-                border-top: 1px solid rgba(255,255,255,0.38);
+                background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #596779,stop:1 #263343);
+                color: #FFFFFF; border: 1px solid rgba(225,235,247,0.30);
+                border-top: 1px solid rgba(255,255,255,0.48);
                 border-radius: 12px; min-width: 38px; min-height: 34px; font-weight: 750;
             }
-            QPushButton:hover { background: #625273; border-color: #BDA1EA; }
-            QPushButton:pressed { background: #211C29; }
-            QSlider::groove:horizontal { height: 7px; background: #332D3E; border-radius: 4px; }
-            QSlider::sub-page:horizontal { background: #A98AE0; border-radius: 4px; }
-            QSlider::handle:horizontal { background: #FFFFFF; border: 2px solid #9577C7; width: 14px; margin: -5px 0; border-radius: 8px; }
+            QPushButton:hover { background: #65758A; border-color: #F3F6FA; }
+            QPushButton:pressed { background: #172230; }
+            QSlider::groove:horizontal { height: 7px; background: #354254; border-radius: 4px; }
+            QSlider::sub-page:horizontal { background: #C7D0DC; border-radius: 4px; }
+            QSlider::handle:horizontal { background: #FFFFFF; border: 2px solid #C7D0DC; width: 14px; margin: -5px 0; border-radius: 8px; }
         """)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(10, 8, 10, 8)
         layout.setSpacing(5)
         top = QHBoxLayout()
         self.title_label = QLabel("KRAI PLAYER")
-        self.title_label.setStyleSheet("font-weight: 800; color: #E9D5FF;")
+        self.title_label.setStyleSheet("font-weight: 800; color: #F4F7FB;")
         top.addWidget(self.title_label, 1)
         restore = QPushButton("↗")
         restore.setToolTip("Открыть основное окно")
@@ -195,7 +195,7 @@ class KraiMainWindow(QMainWindow):
             brand.addWidget(lbl)
         krai_lbl = QLabel("KRAI PLAYER")
         krai_lbl.setStyleSheet("font-size: 18px; font-weight: 900; color: #FFFFFF;")
-        apply_neon_glow(krai_lbl, "#C084FC", 16)
+        apply_neon_glow(krai_lbl, "#C7D0DC", 16)
         brand.addWidget(krai_lbl)
         side_lay.addLayout(brand)
         side_lay.addSpacing(12)
@@ -302,7 +302,7 @@ class KraiMainWindow(QMainWindow):
         lay = QVBoxLayout(page)
         self.video_surface = QWidget()
         self.video_surface.setMinimumHeight(340)
-        self.video_surface.setStyleSheet("background-color: #000000; border: 1px solid rgba(168,85,247,0.4); border-radius: 12px;")
+        self.video_surface.setStyleSheet("background-color: #05080D; border: 1px solid rgba(199,208,220,0.42); border-radius: 12px;")
         self.video_surface.setAttribute(Qt.WA_NativeWindow, True)
         self.video_surface.setContextMenuPolicy(Qt.CustomContextMenu)
         self.video_surface.customContextMenuRequested.connect(self.show_video_context_menu)
@@ -431,7 +431,7 @@ class KraiMainWindow(QMainWindow):
         self.music_title_lbl = QLabel("Выберите трек")
         self.music_title_lbl.setStyleSheet("font-size: 17px; font-weight: 800;")
         self.music_artist_lbl = QLabel("KRAI PLAYER")
-        self.music_artist_lbl.setStyleSheet("color: #C084FC;")
+        self.music_artist_lbl.setStyleSheet("color: #C7D0DC;")
         ll.addWidget(self.music_title_lbl)
         ll.addWidget(self.music_artist_lbl)
 
@@ -507,7 +507,7 @@ class KraiMainWindow(QMainWindow):
         self.music_list.itemDoubleClicked.connect(self.on_music_item_double_clicked)
         rl.addWidget(self.music_list, 1)
         queue_hint = QLabel("Перетаскивайте треки, чтобы менять порядок очереди")
-        queue_hint.setStyleSheet("color: #B794F4; font-size: 11px;")
+        queue_hint.setStyleSheet("color: #C5CEDA; font-size: 11px;")
         rl.addWidget(queue_hint)
         lay.addWidget(right, 1)
         return page
@@ -644,7 +644,7 @@ class KraiMainWindow(QMainWindow):
         self.now_title_lbl.setStyleSheet("font-weight: 800; color: #FFFFFF;")
         self.now_title_lbl.setFixedWidth(250)
         self.now_sub_lbl = QLabel("Выберите файл")
-        self.now_sub_lbl.setStyleSheet("color: #B794F4;")
+        self.now_sub_lbl.setStyleSheet("color: #C5CEDA;")
         self.now_sub_lbl.setFixedWidth(250)
         info.addWidget(self.now_title_lbl)
         info.addWidget(self.now_sub_lbl)
