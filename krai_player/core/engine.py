@@ -194,6 +194,10 @@ class KraiPlaybackEngine(QObject):
             incoming.video_set_key_input(False)
             incoming.set_media(self.instance.media_new(os.path.normpath(file_path)))
             incoming.audio_set_volume(0)
+            try:
+                incoming.audio_set_mute(self.is_muted())
+            except Exception:
+                pass
             if self.equalizer is not None:
                 incoming.set_equalizer(self.equalizer)
             result = incoming.play()
