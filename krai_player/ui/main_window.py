@@ -1455,6 +1455,7 @@ class KraiMainWindow(QMainWindow):
         if not self.engine.current_path or not self.engine.player:
             return
 
+        # LibVLC stays bound to video_surface.winId(); fullscreen only resizes this same HWND.
         self.switch_page("video")
         self._fullscreen_was_maximized = self.isMaximized()
         self._fullscreen_widgets = [
