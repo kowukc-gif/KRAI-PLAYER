@@ -104,7 +104,7 @@ QFrame#TransportBar {{
         stop:0 rgba(64,72,84,224), stop:0.08 rgba(37,44,55,218), stop:1 rgba(17,22,30,232));
     border-top: 1px solid rgba(255,255,255,0.25);
 }}
-QFrame.GlassPanel {{
+QFrame[class="GlassPanel"] {{
     background: qlineargradient(x1:0,y1:0,x2:1,y2:1,
         stop:0 rgba(91,103,119,190), stop:0.12 rgba(48,57,70,178), stop:0.56 rgba(28,35,46,190), stop:1 rgba(17,22,30,205));
     border: 1px solid rgba(226,236,248,0.20);
@@ -132,44 +132,44 @@ QPushButton:disabled {{ color: #727A86; background: #20242C; border-color: #3036
 QPushButton:focus, QComboBox:focus, QLineEdit:focus, QSlider:focus, QListWidget:focus {{
     outline: none; border: 1px solid {p['accent_bright']};
 }}
-QPushButton.NavBtn {{
+QPushButton[class="NavBtn"] {{
     background: transparent; border: 1px solid transparent; border-radius: 14px;
     color: #AEB6C2; padding: 12px 16px; text-align: left;
     font-size: 14px; font-weight: 600;
 }}
-QPushButton.NavBtn:hover {{
+QPushButton[class="NavBtn"]:hover {{
     background: rgba(255,255,255,0.065); border: 1px solid rgba(255,255,255,0.075);
     color: #FFFFFF;
 }}
-QPushButton.NavBtn[active="true"] {{
+QPushButton[class="NavBtn"][active="true"] {{
     background: qlineargradient(x1:0,y1:0,x2:1,y2:1,
         stop:0 {p['glow']}, stop:1 rgba(255,255,255,0.035));
     border: 1px solid {p['accent']}; color: #FFFFFF;
 }}
-QPushButton.NeonPrimary {{
+QPushButton[class="NeonPrimary"] {{
     background: qlineargradient(x1:0,y1:0,x2:0,y2:1,
         stop:0 {p['accent_bright']}, stop:0.48 {p['accent']}, stop:1 {p['accent_deep']});
     color: #FFFFFF; border: 1px solid rgba(255,255,255,0.48);
     border-top: 1px solid rgba(255,255,255,0.72); border-radius: 15px;
     padding: 10px 19px; font-weight: 750;
 }}
-QPushButton.NeonPrimary:hover {{ border-color: #FFFFFF; }}
-QPushButton.NeonPrimary:pressed {{ background: {p['accent_deep']}; }}
-QPushButton.NeonSecondary {{
+QPushButton[class="NeonPrimary"]:hover {{ border-color: #FFFFFF; }}
+QPushButton[class="NeonPrimary"]:pressed {{ background: {p['accent_deep']}; }}
+QPushButton[class="NeonSecondary"] {{
     background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #778392,stop:0.16 #4B5665,stop:1 #252E3A);
     color: #E8ECF2; border: 1px solid rgba(255,255,255,0.12);
     border-top: 1px solid rgba(255,255,255,0.19); border-radius: 13px;
     padding: 8px 15px; font-weight: 650;
 }}
-QPushButton.NeonSecondary:hover {{ background: #4A5360; border-color: {p['accent']}; }}
-QPushButton.TransportBtn {{
+QPushButton[class="NeonSecondary"]:hover {{ background: #4A5360; border-color: {p['accent']}; }}
+QPushButton[class="TransportBtn"] {{
     background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #59616D,stop:1 #252B34);
     color: #FFFFFF; border: 1px solid rgba(255,255,255,0.17);
     border-top: 1px solid rgba(255,255,255,0.30); border-radius: 24px;
     min-width: 46px; min-height: 46px; font-size: 17px; font-weight: 750;
 }}
-QPushButton.TransportBtn:hover {{ border-color: {p['accent_bright']}; background: #65707E; }}
-QPushButton.PlayHeroBtn {{
+QPushButton[class="TransportBtn"]:hover {{ border-color: {p['accent_bright']}; background: #65707E; }}
+QPushButton[class="PlayHeroBtn"] {{
     background: qlineargradient(x1:0,y1:0,x2:0,y2:1,
         stop:0 #FFFFFF, stop:0.44 {p['accent']}, stop:1 {p['accent_deep']});
     color: #FFFFFF; border: 1px solid rgba(255,255,255,0.78);
