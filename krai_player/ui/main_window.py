@@ -15,6 +15,27 @@ from .theme import BLACK_NEON_QSS
 from .widgets import apply_neon_glow, format_ms, NeonVisualizerWidget, MediaPosterCard, NeonToast
 
 
+class FullscreenVideoSurface(QWidget):
+    """Отдельная нативная поверхность LibVLC для полноэкранного видео."""
+    def __init__(self, on_exit, parent=None):
+        super().__init__(parent, Qt.Window | Qt.FramelessWindowHint)
+        self._on_exit = on_exit
+        self.setObjectName("FullscreenVideoSurface")
+        self.setAttribute(Qt.WA_NativeWindow, True)
+        self.setStyleSheet("QWidget#FullscreenVideoSurface { background: #000000; border: none; }")
+
+    def mouseDoubleClickEvent(self, event):
+        self._on_exit()
+        event.accept()
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Escape:
+            self._on_exit()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+
 class KraiMainWindow(QMainWindow):
     def __init__(self, logo_path: str, initial_files: list[str] | None = None):
         super().__init__()
@@ -639,20 +660,32 @@ class KraiMainWindow(QMainWindow):
             NeonToast(self, f"Субтитры подключены: {os.path.basename(path)}")
 
     def toggle_fullscreen(self):
-        if not self._is_fullscreen:
-            self.sidebar.hide()
-            self.transport_bar.hide()
-            self.showFullScreen()
-            self._is_fullscreen = True
-        else:
+        if self._is_fullscreen:
             self.exit_fullscreen()
+            return
+
+        # LibVLC должен получить HWND отдельного полноэкранного виджета:
+        # простое разворачивание главного окна не растягивает видеоповерхность.
+        self._fullscreen_video_window = FullscreenVideoSurface(self.exit_fullscreen)
+        self._fullscreen_video_window.showFullScreen()
+        self._fullscreen_video_window.winId()
+        self.engine.set_video_output(int(self._fullscreen_video_window.winId()))
+        self._is_fullscreen = True
+        self.hide()
+        self._fullscreen_video_window.setFocus()
 
     def exit_fullscreen(self):
-        if self._is_fullscreen:
-            self.showNormal()
-            self.sidebar.show()
-            self.transport_bar.show()
-            self._is_fullscreen = False
+        if not self._is_fullscreen:
+            return
+        # Сначала возвращаем видеовывод в исходную область, затем закрываем окно.
+        self.engine.set_video_output(int(self.video_surface.winId()))
+        if getattr(self, "_fullscreen_video_window", None):
+            self._fullscreen_video_window.close()
+            self._fullscreen_video_window.deleteLater()
+            self._fullscreen_video_window = None
+        self._is_fullscreen = False
+        self.showNormal()
+        self.switch_page("video")
 
     def on_eq_preset_changed(self, preset_name: str):
         if preset_name in EQ_PRESETS:
