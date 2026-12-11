@@ -495,6 +495,9 @@ class KraiMainWindow(QMainWindow):
         self.repeat_mode = self.db.get_setting("repeat_mode", "off")
         self._is_seeking = False
         self._is_fullscreen = False
+        self._mini_mode = False
+        self._normal_window_size = None
+        self._normal_minimum_size = None
         self._last_saved_pos = 0
 
         self.setWindowTitle("KRAI PLAYER — Premium Silver")
@@ -528,7 +531,8 @@ class KraiMainWindow(QMainWindow):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
-        body = QHBoxLayout()
+        self.main_content = QWidget()
+        body = QHBoxLayout(self.main_content)
         body.setContentsMargins(0, 0, 0, 0)
         body.setSpacing(0)
 
@@ -618,7 +622,7 @@ class KraiMainWindow(QMainWindow):
         right_col.addWidget(self.pages, 1)
 
         body.addLayout(right_col, 1)
-        root.addLayout(body, 1)
+        root.addWidget(self.main_content, 1)
         self._build_transport_bar(root)
         self.switch_page("video")
 
@@ -825,6 +829,21 @@ class KraiMainWindow(QMainWindow):
 
         self.folders_list = QListWidget()
         pl.addWidget(self.folders_list, 1)
+
+        developer_row = QHBoxLayout()
+        developer_caption = QLabel("РАЗРАБОТЧИК")
+        developer_caption.setStyleSheet(
+            "color: #AEBBC6; font-size: 10px; font-weight: 800; letter-spacing: 1px;"
+        )
+        developer_name = QLabel("Иван Комиксов")
+        developer_name.setStyleSheet(
+            "color: #F1F5F8; font-size: 14px; font-weight: 800;"
+        )
+        developer_row.addWidget(developer_caption)
+        developer_row.addStretch()
+        developer_row.addWidget(developer_name)
+        pl.addLayout(developer_row)
+
         lay.addWidget(panel)
         return page
 
@@ -908,8 +927,76 @@ class KraiMainWindow(QMainWindow):
 
         self.vol_lbl = QLabel("80%")
         vol.addWidget(self.vol_lbl)
+
+        self.mini_mode_btn = QPushButton("MINI")
+        self.mini_mode_btn.setProperty("class", "TransportBtn")
+        self.mini_mode_btn.setFixedSize(54, 42)
+        self.mini_mode_btn.setToolTip("Компактный режим Winamp")
+        self.mini_mode_btn.clicked.connect(self.toggle_mini_mode)
+        vol.addWidget(self.mini_mode_btn)
+
         tl.addLayout(vol)
         parent_layout.addWidget(self.transport_bar)
+
+    def toggle_mini_mode(self):
+        """Switch between the full player and a Winamp-like button-only compact window."""
+        if not self._mini_mode:
+            self._normal_window_size = QSize(self.size())
+            self._normal_minimum_size = QSize(self.minimumSize())
+            self._mini_mode = True
+
+            self.main_content.hide()
+            for widget in (
+                self.now_title_lbl,
+                self.now_sub_lbl,
+                self.cur_time_lbl,
+                self.seek_slider,
+                self.tot_time_lbl,
+                self.vol_slider,
+                self.vol_lbl,
+            ):
+                widget.hide()
+
+            self.transport_bar.setFixedHeight(78)
+            self.transport_bar.layout().setContentsMargins(9, 7, 9, 7)
+            self.mini_mode_btn.setText("↗")
+            self.mini_mode_btn.setToolTip("Вернуть полный режим")
+            self.setMinimumSize(390, 108)
+            self.setMaximumSize(16777215, 16777215)
+            self.resize(430, 112)
+            self.setWindowTitle("KRAI PLAYER — Mini")
+            self.mini_mode_btn.setFocus(Qt.OtherFocusReason)
+            return
+
+        self._mini_mode = False
+        self.main_content.show()
+        for widget in (
+            self.now_title_lbl,
+            self.now_sub_lbl,
+            self.cur_time_lbl,
+            self.seek_slider,
+            self.tot_time_lbl,
+            self.vol_slider,
+            self.vol_lbl,
+        ):
+            widget.show()
+
+        self.transport_bar.setFixedHeight(92)
+        self.transport_bar.layout().setContentsMargins(20, 10, 20, 10)
+        self.mini_mode_btn.setText("MINI")
+        self.mini_mode_btn.setToolTip("Компактный режим Winamp")
+        self.setMinimumSize(
+            self._normal_minimum_size or QSize(0, 0)
+        )
+        self.setWindowTitle("KRAI PLAYER — Premium Silver")
+        if self._normal_window_size and self._normal_window_size.isValid():
+            self.resize(self._normal_window_size)
+        else:
+            self.resize(1380, 860)
+        self._normal_window_size = None
+        self._normal_minimum_size = None
+        self.raise_()
+        self.activateWindow()
 
     def _create_visualizer_style_selector(self, large=False):
         button = QPushButton("ОФОРМЛЕНИЕ  ▾")
