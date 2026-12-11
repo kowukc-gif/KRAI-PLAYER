@@ -62,7 +62,9 @@ class NeonVisualizerWidget(QWidget):
         ambient.setColorAt(0.5,QColor(accent.red(),accent.green(),accent.blue(),9))
         ambient.setColorAt(1.0,QColor(0,0,0,0))
         painter.fillRect(self.rect(),ambient)
-        if self.mode=="bass": self._paint_bass(painter,w,h,accent)
+        if self.mode=="mirror": self._paint_mirror(painter,w,h,accent)
+        elif self.mode=="circular": self._paint_circular(painter,w,h,accent)
+        elif self.mode=="bass": self._paint_bass(painter,w,h,accent)
         elif self.mode=="liquid": self._paint_liquid(painter,w,h,accent)
         else: self._paint_spectrum(painter,w,h,accent)
 
@@ -82,6 +84,36 @@ class NeonVisualizerWidget(QWidget):
             painter.drawRoundedRect(rect,min(4.0,bar_w/2),min(4.0,bar_w/2))
             painter.setPen(QPen(QColor(255,255,255,105),1.0))
             painter.drawLine(int(x+2),int(baseline-bh+2),int(x+bar_w-2),int(baseline-bh+2))
+
+
+    def _paint_mirror(self,painter,w,h,accent):
+        n=len(self.bars); gap=max(2.0,w/210.0)
+        bar_w=max(2.0,(w-gap*(n+1))/n); center=h/2.0
+        for i,value in enumerate(self.bars):
+            bh=max(2.0,value*h*0.43); x=gap+i*(bar_w+gap)
+            grad=QLinearGradient(x,center-bh,x+bar_w,center+bh)
+            grad.setColorAt(0.0,accent.lighter(175)); grad.setColorAt(0.5,accent); grad.setColorAt(1.0,accent.darker(210))
+            painter.setBrush(QBrush(grad)); painter.setPen(QPen(QColor(255,255,255,85),0.7))
+            painter.drawRoundedRect(QRectF(x,center-bh,bar_w,bh),3,3)
+            painter.drawRoundedRect(QRectF(x,center+2,bar_w,bh),3,3)
+        painter.setPen(QPen(QColor(255,255,255,65),1)); painter.drawLine(0,int(center),w,int(center))
+
+    def _paint_circular(self,painter,w,h,accent):
+        center=QPointF(w/2.0,h/2.0); radius=min(w,h)*0.22; count=len(self.bars)
+        painter.setBrush(Qt.NoBrush); painter.setPen(QPen(QColor(accent.red(),accent.green(),accent.blue(),75),1.2))
+        painter.drawEllipse(center,radius,radius)
+        for i,value in enumerate(self.bars):
+            angle=(2.0*math.pi*i/count)-math.pi/2.0
+            inner=radius+5.0; outer=inner+5.0+value*min(w,h)*0.24
+            x1=center.x()+math.cos(angle)*inner; y1=center.y()+math.sin(angle)*inner
+            x2=center.x()+math.cos(angle)*outer; y2=center.y()+math.sin(angle)*outer
+            painter.setPen(QPen(accent.lighter(120+int(value*55)),1.8+value*2.2,Qt.SolidLine,Qt.RoundCap))
+            painter.drawLine(int(x1),int(y1),int(x2),int(y2))
+        glow=QRadialGradient(center,radius*0.9)
+        glow.setColorAt(0.0,QColor(255,255,255,165))
+        glow.setColorAt(0.3,QColor(accent.red(),accent.green(),accent.blue(),105))
+        glow.setColorAt(1.0,QColor(accent.red(),accent.green(),accent.blue(),0))
+        painter.setPen(Qt.NoPen); painter.setBrush(QBrush(glow)); painter.drawEllipse(center,radius*0.85,radius*0.85)
 
     def _paint_bass(self,painter,w,h,accent):
         bass=sum(self.bars[:7])/max(1,min(7,len(self.bars)))
