@@ -432,7 +432,14 @@ class KraiMainWindow(QMainWindow):
         ll.addWidget(self.visualizer)
 
         eq_top = QHBoxLayout()
-        eq_top.addWidget(QLabel("Эквалайзер (10 полос)"))
+        eq_top.addWidget(QLabel("Эквалайзер · 10 полос"))
+        eq_top.addWidget(QLabel("Preamp"))
+        self.eq_preamp_slider = QSlider(Qt.Horizontal)
+        self.eq_preamp_slider.setRange(-120, 120)
+        self.eq_preamp_slider.setValue(int(float(self.db.get_setting("eq_preamp", "0.0")) * 10))
+        self.eq_preamp_slider.setFixedWidth(112)
+        self.eq_preamp_slider.valueChanged.connect(self.on_eq_preamp_moved)
+        eq_top.addWidget(self.eq_preamp_slider)
         eq_top.addStretch()
         self.eq_preset_combo = QComboBox()
         for name in list(EQ_PRESETS.keys()) + ["Custom"]:
@@ -762,7 +769,6 @@ class KraiMainWindow(QMainWindow):
         editors = {}
         for key, (label, default_sequence, _callback) in definitions.items():
             editor = QKeySequenceEdit(QKeySequence(str(saved.get(key, default_sequence))))
-            editor.setClearButtonEnabled(True)
             editors[key] = editor
             form.addRow(label, editor)
         layout.addLayout(form)
@@ -804,6 +810,12 @@ class KraiMainWindow(QMainWindow):
             self.eq_sliders[i].setValue(int(max(-15.0, min(15.0, float(band))) * 10))
             self.eq_sliders[i].blockSignals(False)
         self.engine.set_equalizer(preamp, bands)
+        self.eq_preamp_slider.blockSignals(True)
+        self.eq_preamp_slider.setValue(int(preamp * 10))
+        self.eq_preamp_slider.blockSignals(False)
+        saved_preset = self.db.get_setting("eq_preset", "Flat")
+        if self.eq_preset_combo.findText(saved_preset) >= 0:
+            self.eq_preset_combo.setCurrentText(saved_preset)
 
     def _sync_mini_player_state(self, state):
         if self._mini_player:
@@ -1152,15 +1164,27 @@ class KraiMainWindow(QMainWindow):
             self.eq_sliders[i].setValue(int(max(-15.0, min(15.0, float(val))) * 10))
             self.eq_sliders[i].blockSignals(False)
         self.engine.set_equalizer(preamp, bands)
+        self.eq_preamp_slider.blockSignals(True)
+        self.eq_preamp_slider.setValue(int(preamp * 10))
+        self.eq_preamp_slider.blockSignals(False)
         self.db.set_setting("eq_preset", preset_name)
         self.db.set_setting("eq_preamp", str(preamp))
         self.db.set_setting("eq_bands", json.dumps(bands))
 
+    def on_eq_preamp_moved(self, value: int):
+        preamp = value / 10.0
+        bands = [sl.value() / 10.0 for sl in self.eq_sliders]
+        self.engine.set_equalizer(preamp, bands)
+        self.db.set_setting("eq_preamp", str(preamp))
+        self.db.set_setting("eq_preset", "Custom")
+        self.db.set_setting("eq_bands", json.dumps(bands))
+
     def on_eq_slider_moved(self, band_idx: int, db_val: float):
         bands = [sl.value() / 10.0 for sl in self.eq_sliders]
-        preamp = float(self.db.get_setting("eq_preamp", "0.0"))
+        preamp = self.eq_preamp_slider.value() / 10.0
         self.engine.set_equalizer(preamp, bands)
         self.db.set_setting("eq_preset", "Custom")
+        self.db.set_setting("eq_preamp", str(preamp))
         self.db.set_setting("eq_bands", json.dumps(bands))
 
     def dialog_open_files(self):
