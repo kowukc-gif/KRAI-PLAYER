@@ -1812,9 +1812,12 @@ class KraiMainWindow(QMainWindow):
         target_path = os.path.normpath(item["file_path"])
         target_tab = "video" if item.get("media_type") == "video" else "music"
         if self.engine.current_path and os.path.normcase(os.path.abspath(self.engine.current_path)) == os.path.normcase(os.path.abspath(target_path)):
-            # Selecting the active item returns to its page without restarting its decoder.
-            self.switch_page(target_tab)
-            return
+            # Keep the active decoder when the user selects the current playing or paused item.
+            # If it has ended, allow reloading the same file (Repeat All with a one-track queue).
+            engine_state = getattr(self.engine, "_last_state", "")
+            if engine_state in ("playing", "paused", "starting_paused"):
+                self.switch_page(target_tab)
+                return
         if self.engine.current_path:
             self.save_current_progress()
 
