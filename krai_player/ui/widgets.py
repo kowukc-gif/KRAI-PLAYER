@@ -676,11 +676,9 @@ class MediaPosterCard(QFrame):
         layout.setContentsMargins(10, 10, 10, 10)
         layout.setSpacing(6)
 
-        self.cover_lbl = ClickablePosterLabel()
+        self.cover_lbl = QLabel()
         self.cover_lbl.setFixedSize(193, 185)
         self.cover_lbl.setAlignment(Qt.AlignCenter)
-        self.cover_lbl.setToolTip("Нажмите на обложку, чтобы воспроизвести")
-        self.cover_lbl.activated.connect(lambda: self.play_requested.emit(self.item))
         self._load_poster()
         layout.addWidget(self.cover_lbl)
 
@@ -693,11 +691,22 @@ class MediaPosterCard(QFrame):
         meta_lbl.setStyleSheet("font-size: 11px; color: #AEBBC6; border: none;")
         layout.addWidget(meta_lbl)
 
+        btn_row = QHBoxLayout()
         play_btn = QPushButton("▶ Играть")
         play_btn.setProperty("class", "NeonPrimary")
-        play_btn.setToolTip("Воспроизвести этот файл")
         play_btn.clicked.connect(lambda: self.play_requested.emit(self.item))
-        layout.addWidget(play_btn)
+        btn_row.addWidget(play_btn, 1)
+
+        pl_btn = QPushButton("+")
+        pl_btn.setProperty("class", "NeonSecondary")
+        pl_btn.clicked.connect(lambda: self.add_playlist_requested.emit(self.item))
+        btn_row.addWidget(pl_btn)
+
+        cov_btn = QPushButton("🖼")
+        cov_btn.setProperty("class", "NeonSecondary")
+        cov_btn.clicked.connect(lambda: self.change_cover_requested.emit(self.item))
+        btn_row.addWidget(cov_btn)
+        layout.addLayout(btn_row)
 
     def _load_poster(self):
         p = self.item.get("poster_path", "")
