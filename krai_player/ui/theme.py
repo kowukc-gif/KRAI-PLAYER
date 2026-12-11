@@ -1,9 +1,38 @@
 BLACK_NEON_QSS = """
-QMainWindow, QWidget#CentralRoot {
+QMainWindow, QWidget {
     background-color: #06050B;
     color: #F3EEFF;
     font-family: "Segoe UI", sans-serif;
     font-size: 13px;
+}
+QLabel, QCheckBox, QListWidget, QListWidget::item {
+    color: #F3EEFF;
+}
+QListWidget {
+    background-color: rgba(15, 11, 27, 245);
+    border: 1px solid rgba(168, 85, 247, 0.30);
+    border-radius: 10px;
+    padding: 6px;
+    selection-background-color: #6D28D9;
+    selection-color: #FFFFFF;
+}
+QListWidget::item {
+    padding: 8px 10px;
+    border-radius: 6px;
+}
+QListWidget::item:hover {
+    background-color: rgba(157, 78, 221, 0.22);
+}
+QListWidget::item:selected {
+    background-color: rgba(126, 34, 206, 0.75);
+    color: #FFFFFF;
+}
+QComboBox QAbstractItemView {
+    background-color: #171126;
+    color: #FFFFFF;
+    selection-background-color: #6D28D9;
+    selection-color: #FFFFFF;
+    border: 1px solid #A855F7;
 }
 QFrame#Sidebar {
     background-color: rgba(13, 10, 24, 240);
@@ -38,8 +67,8 @@ QFrame.GlassPanel {
 }
 QPushButton.NeonPrimary {
     background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #9333EA, stop:1 #C084FC);
-    color: #07050E;
-    border: none;
+    color: #FFFFFF;
+    border: 1px solid rgba(255,255,255,0.22);
     border-radius: 10px;
     padding: 9px 18px;
     font-weight: 700;
@@ -64,8 +93,8 @@ QPushButton.TransportBtn {
 }
 QPushButton.PlayHeroBtn {
     background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #9D4EDD, stop:1 #E0AAFF);
-    color: #090612;
-    border: none;
+    color: #FFFFFF;
+    border: 1px solid rgba(255,255,255,0.24);
     border-radius: 24px;
     min-width: 48px;
     min-height: 48px;
