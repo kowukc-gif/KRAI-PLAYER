@@ -29,8 +29,11 @@ def _native_media_volume_command(message):
         if int(msg.message) == 0x0319:  # WM_APPCOMMAND
             command = (int(msg.lParam) >> 16) & 0x7FF
             return {8: "mute", 9: -5, 10: 5}.get(command)
-        if int(msg.message) == 0x0100:  # WM_KEYDOWN fallback for HID keyboards
-            return {0xAD: "mute", 0xAE: -5, 0xAF: 5}.get(int(msg.wParam))
+        if int(msg.message) == 0x0100:  # WM_KEYDOWN from native video surface
+            key = int(msg.wParam)
+            if key == 0x20 and not (int(msg.lParam) & (1 << 30)):
+                return "toggle"
+            return {0xAD: "mute", 0xAE: -5, 0xAF: 5}.get(key)
     except Exception:
         return None
     return None
@@ -39,25 +42,49 @@ def _native_media_volume_command(message):
 class VideoSurface(QWidget):
     """Native video widget that toggles fullscreen on a double-click."""
 
-    def __init__(self, double_click_callback, context_menu_callback=None, parent=None):
+    def __init__(self, double_click_callback, context_menu_callback=None, pause_callback=None, parent=None):
         super().__init__(parent)
         self._double_click_callback = double_click_callback
         self._context_menu_callback = context_menu_callback
+        self._pause_callback = pause_callback
+        self._click_timer = QTimer(self)
+        self._click_timer.setSingleShot(True)
+        self._click_timer.setInterval(230)
+        self._click_timer.timeout.connect(self._toggle_pause_from_click)
+        self.setFocusPolicy(Qt.StrongFocus)
         self.setAttribute(Qt.WA_NativeWindow, True)
+
+    def _toggle_pause_from_click(self):
+        if self._pause_callback:
+            self._pause_callback()
 
     def mousePressEvent(self, event):
         if event.button() == Qt.RightButton and self._context_menu_callback:
             self._context_menu_callback(event.globalPosition().toPoint())
             event.accept()
             return
+        if event.button() == Qt.LeftButton:
+            self._click_timer.start()
+            self.setFocus(Qt.MouseFocusReason)
+            event.accept()
+            return
         super().mousePressEvent(event)
 
     def mouseDoubleClickEvent(self, event):
         if event.button() == Qt.LeftButton:
+            self._click_timer.stop()
             self._double_click_callback()
             event.accept()
             return
         super().mouseDoubleClickEvent(event)
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Space and not event.isAutoRepeat():
+            if self._pause_callback:
+                self._pause_callback()
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
 
 class FullscreenWindow(QWidget):
@@ -359,7 +386,11 @@ class KraiMainWindow(QMainWindow):
     def _build_video_page(self) -> QWidget:
         page = QWidget()
         lay = QVBoxLayout(page)
-        self.video_surface = VideoSurface(self.toggle_fullscreen, self.show_video_context_menu)
+        self.video_surface = VideoSurface(
+            self.toggle_fullscreen,
+            self.show_video_context_menu,
+            self.engine.toggle_play_pause,
+        )
         self.video_surface.setObjectName("VideoSurface")
         self.video_surface.setMinimumHeight(340)
         self._video_page = page
@@ -1067,6 +1098,9 @@ class KraiMainWindow(QMainWindow):
             self.fullscreen_mute_btn.set_icon_name(icon)
 
     def handle_media_key(self, command):
+        if command == "toggle":
+            self.engine.toggle_play_pause()
+            return
         if command == "mute":
             self.toggle_mute()
             return
@@ -1244,6 +1278,12 @@ class KraiMainWindow(QMainWindow):
             self._fullscreen_window,
             activated=self.exit_fullscreen,
         )
+        self._fullscreen_space = QShortcut(
+            QKeySequence(Qt.Key_Space),
+            self._fullscreen_window,
+            activated=self.engine.toggle_play_pause,
+        )
+        self._fullscreen_space.setContext(Qt.WindowShortcut)
         self._fullscreen_window.showFullScreen()
         self.video_surface.show()
         self._is_fullscreen = True
@@ -1271,6 +1311,7 @@ class KraiMainWindow(QMainWindow):
             window.deleteLater()
             self._fullscreen_window = None
             self._fullscreen_escape = None
+            self._fullscreen_space = None
             self._fullscreen_controls = None
         self.video_surface.show()
         if getattr(self, "_window_was_maximized", False):
