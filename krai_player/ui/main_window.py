@@ -209,6 +209,9 @@ class KraiMainWindow(QMainWindow):
             QTimer.singleShot(700, lambda: self.start_folder_scan(self.db.get_watched_folders()))
         if initial_files:
             QTimer.singleShot(300, lambda: self.open_external_paths(initial_files))
+        elif self.db.get_setting("resume_playback", "1") == "1":
+            # Restore the last interrupted session after the UI and library are ready.
+            QTimer.singleShot(1200, self.resume_last_session)
 
     def _build_ui(self):
         central = QWidget()
@@ -1024,7 +1027,7 @@ class KraiMainWindow(QMainWindow):
             self.refresh_all_views()
         NeonToast(self, "Добавлено в избранное" if is_favorite else "Убрано из избранного")
 
-    def play_media_item(self, item: dict, queue: list[dict] | None = None):
+    def play_media_item(self, item: dict, queue: list[dict] | None = None, ask_resume: bool = True):
         requested_path = os.path.normpath(item["file_path"])
         if self.engine.current_path:
             self._save_playback_progress()
@@ -1039,7 +1042,7 @@ class KraiMainWindow(QMainWindow):
         db_item = self.db.get_media_by_path(item["file_path"]) or item
         resume_enabled = self.db.get_setting("resume_playback", "1") == "1"
         resume_ms = max(0, int(db_item.get("last_position_ms", 0))) if resume_enabled else 0
-        if resume_ms >= 5000:
+        if resume_ms >= 5000 and ask_resume:
             resume_box = QMessageBox(self)
             resume_box.setWindowTitle("Продолжить воспроизведение")
             resume_box.setText(f"Продолжить «{db_item.get('title', os.path.basename(db_item['file_path']))}» с места остановки ({format_ms(resume_ms)})?")
@@ -1058,6 +1061,18 @@ class KraiMainWindow(QMainWindow):
             self.switch_page("music")
         self.engine.load_and_play(db_item["file_path"], db_item, resume_ms=resume_ms)
         self.db.mark_played(db_item["file_path"])
+
+    def resume_last_session(self):
+        """Automatically continue the last interrupted item after app restart."""
+        recent = self.db.get_recent_media(1)
+        if not recent:
+            return
+        item = recent[0]
+        if not os.path.isfile(item.get("file_path", "")):
+            return
+        if int(item.get("last_position_ms", 0)) < 5000:
+            return
+        self.play_media_item(item, ask_resume=False)
 
     def play_most_recent(self):
         rec = self.db.get_recent_media(1)
