@@ -84,6 +84,7 @@ class MediaPosterCard(QFrame):
     play_requested = Signal(dict)
     add_playlist_requested = Signal(dict)
     change_cover_requested = Signal(dict)
+    favorite_requested = Signal(dict, bool)
 
     def __init__(self, item: dict, parent=None):
         super().__init__(parent)
@@ -126,14 +127,28 @@ class MediaPosterCard(QFrame):
 
         pl_btn = QPushButton("+")
         pl_btn.setProperty("class", "NeonSecondary")
+        pl_btn.setToolTip("Добавить в плейлист")
         pl_btn.clicked.connect(lambda: self.add_playlist_requested.emit(self.item))
         btn_row.addWidget(pl_btn)
+
+        self.favorite_button = QPushButton("★" if item.get("is_favorite", 0) else "☆")
+        self.favorite_button.setProperty("class", "NeonSecondary")
+        self.favorite_button.setToolTip("Убрать из избранного" if item.get("is_favorite", 0) else "Добавить в избранное")
+        self.favorite_button.clicked.connect(self.toggle_favorite)
+        btn_row.addWidget(self.favorite_button)
 
         cov_btn = QPushButton("🖼")
         cov_btn.setProperty("class", "NeonSecondary")
         cov_btn.clicked.connect(lambda: self.change_cover_requested.emit(self.item))
         btn_row.addWidget(cov_btn)
         layout.addLayout(btn_row)
+
+    def toggle_favorite(self):
+        is_favorite = not bool(self.item.get("is_favorite", 0))
+        self.item["is_favorite"] = 1 if is_favorite else 0
+        self.favorite_button.setText("★" if is_favorite else "☆")
+        self.favorite_button.setToolTip("Убрать из избранного" if is_favorite else "Добавить в избранное")
+        self.favorite_requested.emit(self.item, is_favorite)
 
     def _load_poster(self):
         p = self.item.get("poster_path", "")
