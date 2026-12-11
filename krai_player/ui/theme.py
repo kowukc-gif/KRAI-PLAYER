@@ -101,8 +101,11 @@ QFrame#Sidebar {{
 }}
 QFrame#TransportBar {{
     background: qlineargradient(x1:0,y1:0,x2:0,y2:1,
-        stop:0 rgba(64,72,84,224), stop:0.08 rgba(37,44,55,218), stop:1 rgba(17,22,30,232));
-    border-top: 1px solid rgba(255,255,255,0.25);
+        stop:0 rgba(116,128,143,238), stop:0.035 rgba(70,81,96,238),
+        stop:0.10 rgba(43,52,65,242), stop:0.52 rgba(27,34,44,246),
+        stop:1 rgba(12,17,24,250));
+    border-top: 1px solid rgba(255,255,255,0.58);
+    border-bottom: 1px solid rgba(0,0,0,0.72);
 }}
 QFrame[class="GlassPanel"] {{
     background: qlineargradient(x1:0,y1:0,x2:1,y2:1,
