@@ -89,6 +89,8 @@ class MediaDatabase:
             "eq_preamp": "0.0",
             "eq_bands": json.dumps([0.0] * 10),
             "ui_scale": "1.0",
+            "ui_palette": "silver",
+            "ui_gradient": "diagonal",
             "auto_scan_on_start": "1",
             "resume_playback": "1",
             "visualizer_enabled": "1",
