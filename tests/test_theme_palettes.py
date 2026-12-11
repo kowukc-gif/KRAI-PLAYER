@@ -30,7 +30,7 @@ class ThemePaletteTests(unittest.TestCase):
             with self.subTest(theme=theme_name):
                 stylesheet = get_theme_stylesheet(theme_name)
                 self.assertIn("QMainWindow", stylesheet)
-                self.assertIn("QPushButton.PlayHeroBtn", stylesheet)
+                self.assertIn('QPushButton[class="PlayHeroBtn"]', stylesheet)
                 self.assertIn("QSlider::handle:horizontal", stylesheet)
                 self.assertIn(get_theme_palette(theme_name)["accent"], stylesheet)
 
