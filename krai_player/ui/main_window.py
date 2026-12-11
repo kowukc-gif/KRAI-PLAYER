@@ -268,7 +268,11 @@ class KraiMainWindow(QMainWindow):
         ll.addWidget(self.music_title_lbl)
         ll.addWidget(self.music_artist_lbl)
 
+        self._visualizer_host = left
+        self._visualizer_layout = ll
+        self._visualizer_layout_index = ll.count()
         self.visualizer = NeonVisualizerWidget()
+        self.visualizer.set_fullscreen_callback(self.toggle_visualizer_fullscreen)
         ll.addWidget(self.visualizer)
 
         eq_top = QHBoxLayout()
@@ -827,6 +831,45 @@ class KraiMainWindow(QMainWindow):
         self.raise_()
         self.activateWindow()
         QTimer.singleShot(180, lambda: self.engine.set_video_output(int(self.video_surface.winId())))
+    def toggle_visualizer_fullscreen(self):
+        if getattr(self, "_visualizer_fullscreen", False):
+            self.exit_visualizer_fullscreen()
+            return
+
+        self._visualizer_layout.removeWidget(self.visualizer)
+        self._visualizer_fullscreen_window = QWidget(None, Qt.Window)
+        self._visualizer_fullscreen_window.setWindowTitle("KRAI PLAYER — Визуализатор")
+        self._visualizer_fullscreen_window.setWindowFlag(Qt.FramelessWindowHint, True)
+        self._visualizer_fullscreen_window.setStyleSheet("background-color: #080A10;")
+        fullscreen_layout = QVBoxLayout(self._visualizer_fullscreen_window)
+        fullscreen_layout.setContentsMargins(24, 24, 24, 24)
+        self.visualizer.setParent(self._visualizer_fullscreen_window)
+        self.visualizer.setMinimumSize(0, 0)
+        fullscreen_layout.addWidget(self.visualizer)
+        self._visualizer_fullscreen_escape = QShortcut(
+            QKeySequence(Qt.Key_Escape),
+            self._visualizer_fullscreen_window,
+            activated=self.exit_visualizer_fullscreen,
+        )
+        self._visualizer_fullscreen = True
+        self._visualizer_fullscreen_window.showFullScreen()
+        self.visualizer.show()
+
+    def exit_visualizer_fullscreen(self):
+        if not getattr(self, "_visualizer_fullscreen", False):
+            return
+        self._visualizer_fullscreen = False
+        window = getattr(self, "_visualizer_fullscreen_window", None)
+        self.visualizer.hide()
+        self.visualizer.setParent(self._visualizer_host)
+        self._visualizer_layout.insertWidget(self._visualizer_layout_index, self.visualizer)
+        self.visualizer.show()
+        if window:
+            window.hide()
+            window.deleteLater()
+        self._visualizer_fullscreen_window = None
+        self._visualizer_fullscreen_escape = None
+
     def on_eq_preset_changed(self, preset_name: str):
         if preset_name in EQ_PRESETS:
             preamp, bands = EQ_PRESETS[preset_name]
