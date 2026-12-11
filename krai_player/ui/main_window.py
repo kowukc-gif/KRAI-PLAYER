@@ -500,6 +500,8 @@ class KraiMainWindow(QMainWindow):
         self._normal_window_size = None
         self._normal_minimum_size = None
         self._last_saved_pos = 0
+        self._tab_playback_state: dict[str, dict | None] = {"video": None, "music": None}
+        self._current_page_key = "video"
 
         self.setWindowTitle("KRAI PLAYER — Premium Silver")
         self.resize(1380, 860)
@@ -1354,17 +1356,104 @@ class KraiMainWindow(QMainWindow):
             self.eq_sliders[i].blockSignals(False)
         self.engine.set_equalizer(preamp, bands)
 
-    def switch_page(self, key: str):
+    def _capture_tab_playback_state(self, tab: str):
+        """Keep a page's active media, exact position and queue before switching away."""
+        if tab not in ("video", "music"):
+            return
+        media_info = getattr(self.engine, "current_media_info", {}) or {}
+        expected_type = "audio" if tab == "music" else "video"
+        path = getattr(self.engine, "current_path", "")
+        if not path or media_info.get("media_type") != expected_type:
+            return
+
+        previous = self._tab_playback_state.get(tab)
+        same_suspended_item = (
+            previous
+            and os.path.normcase(os.path.abspath(previous.get("file_path", "")))
+            == os.path.normcase(os.path.abspath(path))
+            and not self.engine.is_playing()
+        )
+        if same_suspended_item:
+            return
+
+        self.save_current_progress()
+        was_playing = self.engine.is_playing()
+        self._tab_playback_state[tab] = {
+            "file_path": path,
+            "media_info": dict(media_info),
+            "position_ms": self.engine.get_position_ms(),
+            "duration_ms": self.engine.get_duration_ms(),
+            "was_playing": was_playing,
+            "queue": list(self.play_queue),
+            "queue_index": self.queue_index,
+        }
+        if was_playing:
+            self.engine.pause()
+
+    def _restore_tab_playback_state(self, tab: str):
+        """Restore the last in-memory session for Video or Music without a resume prompt."""
+        state = self._tab_playback_state.get(tab)
+        if not state:
+            return
+
+        path = state.get("file_path", "")
+        if not path or not os.path.isfile(path):
+            self._tab_playback_state[tab] = None
+            return
+
+        self._tab_playback_state[tab] = None
+        self.play_queue = list(state.get("queue") or [])
+        self.queue_index = int(state.get("queue_index", -1))
+        resume_ms = max(0, int(state.get("position_ms", 0) or 0))
+        was_playing = bool(state.get("was_playing", False))
+        current_path = getattr(self.engine, "current_path", "")
+        same_item_loaded = (
+            current_path
+            and os.path.normcase(os.path.abspath(current_path))
+            == os.path.normcase(os.path.abspath(path))
+        )
+
+        if same_item_loaded:
+            if was_playing:
+                self.engine.play()
+            else:
+                self.engine.pause()
+            return
+
+        media_info = dict(state.get("media_info") or self.db.get_media_by_path(path) or {})
+        self._last_saved_pos = resume_ms
+        if tab == "video":
+            self.engine.set_video_output(int(self.video_surface.winId()))
+        self.engine.load_and_play(
+            path,
+            media_info,
+            resume_ms=resume_ms,
+            start_paused=not was_playing,
+        )
+
+    def switch_page(self, key: str, restore_playback: bool = True):
         mapping = {"video": 0, "music": 1, "settings": 2}
         titles = {"video": "Видео", "music": "Музыка", "settings": "Настройки"}
         if key not in mapping:
             key = "video"
+
+        if key in ("video", "music"):
+            media_info = getattr(self.engine, "current_media_info", {}) or {}
+            current_type = media_info.get("media_type")
+            current_tab = "music" if current_type == "audio" else ("video" if current_type == "video" else None)
+            if current_tab and current_tab != key:
+                self._capture_tab_playback_state(current_tab)
+
         self.pages.setCurrentIndex(mapping[key])
+        self._current_page_key = key
         self.page_header_lbl.setText(titles[key])
         for k, btn in self.nav_buttons.items():
             btn.setProperty("active", "true" if k == key else "false")
             btn.style().unpolish(btn)
             btn.style().polish(btn)
+
+        if restore_playback and key in ("video", "music"):
+            self._restore_tab_playback_state(key)
 
     def refresh_all_views(self):
         search = self.search_input.text()
@@ -1475,21 +1564,13 @@ class KraiMainWindow(QMainWindow):
         prompt_resume: bool = True,
     ):
         target_path = os.path.normpath(item["file_path"])
-        if self.engine.current_path and os.path.normpath(self.engine.current_path) != target_path:
-            self.save_current_progress()
-        elif self.engine.current_path and os.path.normpath(self.engine.current_path) == target_path:
-            # Selecting the active item must not create another player or restart the decoder.
-            self.switch_page("video" if item.get("media_type") == "video" else "music")
+        target_tab = "video" if item.get("media_type") == "video" else "music"
+        if self.engine.current_path and os.path.normcase(os.path.abspath(self.engine.current_path)) == os.path.normcase(os.path.abspath(target_path)):
+            # Selecting the active item returns to its page without restarting its decoder.
+            self.switch_page(target_tab)
             return
-
-        if queue is not None:
-            self.play_queue = queue
-        elif not any(os.path.normpath(q["file_path"]) == target_path for q in self.play_queue):
-            self.play_queue = self.db.get_all_media(item.get("media_type"))
-        for index, queued_item in enumerate(self.play_queue):
-            if os.path.normpath(queued_item["file_path"]) == target_path:
-                self.queue_index = index
-                break
+        if self.engine.current_path:
+            self.save_current_progress()
 
         db_item = self.db.get_media_by_path(target_path) or item
         resume_enabled = self.db.get_setting("resume_playback", "1") == "1"
@@ -1506,12 +1587,23 @@ class KraiMainWindow(QMainWindow):
             # Automatic queue changes start the next item at the beginning and never interrupt playback.
             resume_ms = 0
 
+        # Save the outgoing page's session before replacing its queue or media.
+        self.switch_page(target_tab, restore_playback=False)
+        self._tab_playback_state[target_tab] = None
+
+        if queue is not None:
+            self.play_queue = list(queue)
+        elif not any(os.path.normcase(os.path.abspath(q["file_path"])) == os.path.normcase(os.path.abspath(target_path)) for q in self.play_queue):
+            self.play_queue = self.db.get_all_media(item.get("media_type"))
+        self.queue_index = -1
+        for index, queued_item in enumerate(self.play_queue):
+            if os.path.normcase(os.path.abspath(queued_item["file_path"])) == os.path.normcase(os.path.abspath(target_path)):
+                self.queue_index = index
+                break
+
         self._last_saved_pos = resume_ms
-        if db_item.get("media_type") == "video":
-            self.switch_page("video")
+        if target_tab == "video":
             self.engine.set_video_output(int(self.video_surface.winId()))
-        else:
-            self.switch_page("music")
         self.engine.load_and_play(target_path, db_item, resume_ms=resume_ms)
         self.db.mark_played(target_path)
 
