@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (
 )
 
 
-def apply_neon_glow(widget: QWidget, color: str = "#A855F7", blur: int = 24):
+def apply_neon_glow(widget: QWidget, color: str = "#C7D2DC", blur: int = 24):
     effect = QGraphicsDropShadowEffect(widget)
     effect.setBlurRadius(blur)
     effect.setColor(QColor(color))
@@ -60,9 +60,9 @@ class NeonVisualizerWidget(QWidget):
             x = gap + i * (bar_w + gap)
             y = h - bh - 4
             grad = QLinearGradient(x, h, x, y)
-            grad.setColorAt(0.0, QColor("#6B21A8"))
-            grad.setColorAt(0.55, QColor("#A855F7"))
-            grad.setColorAt(1.0, QColor("#F3E8FF"))
+            grad.setColorAt(0.0, QColor("#53616D"))
+            grad.setColorAt(0.55, QColor("#AEBBC6"))
+            grad.setColorAt(1.0, QColor("#F4F7F9"))
             painter.setBrush(QBrush(grad))
             painter.setPen(Qt.NoPen)
             painter.drawRoundedRect(QRectF(x, y, bar_w, bh), 3.5, 3.5)
@@ -79,12 +79,12 @@ class MediaPosterCard(QFrame):
         self.setFixedSize(215, 295)
         self.setStyleSheet("""
             QFrame {
-                background-color: rgba(20, 15, 36, 225);
-                border: 1px solid rgba(168, 85, 247, 0.30);
+                background-color: rgba(37, 45, 53, 238);
+                border: 1px solid rgba(211, 224, 235, 0.24);
                 border-radius: 14px;
             }
             QFrame:hover {
-                border: 1px solid #E0AAFF;
+                border: 1px solid #E6EDF2;
             }
         """)
         layout = QVBoxLayout(self)
@@ -98,12 +98,12 @@ class MediaPosterCard(QFrame):
         layout.addWidget(self.cover_lbl)
 
         title_lbl = QLabel(item.get("title", "Без названия"))
-        title_lbl.setStyleSheet("font-weight: 700; font-size: 13px; color: #FFFFFF; border: none;")
+        title_lbl.setStyleSheet("font-weight: 700; font-size: 13px; color: #F2F5F7; border: none;")
         layout.addWidget(title_lbl)
 
         sub_text = item.get("resolution") if item.get("media_type") == "video" else item.get("artist", "")
         meta_lbl = QLabel(f"{sub_text or item.get('codec', 'MEDIA')}  •  {format_ms(item.get('duration_ms', 0))}")
-        meta_lbl.setStyleSheet("font-size: 11px; color: #B794F4; border: none;")
+        meta_lbl.setStyleSheet("font-size: 11px; color: #AEBBC6; border: none;")
         layout.addWidget(meta_lbl)
 
         btn_row = QHBoxLayout()
@@ -134,17 +134,17 @@ class MediaPosterCard(QFrame):
             self.cover_lbl.setStyleSheet("""
                 border-radius: 10px;
                 background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #180E30, stop:1 #3B1261);
-                color: #E0AAFF; font-size: 18px; font-weight: 800; border: none;
+                color: #DCE4EA; font-size: 18px; font-weight: 800; border: none;
             """)
 
 
 class NeonToast(QFrame):
     def __init__(self, parent: QWidget, text: str, is_error: bool = False):
         super().__init__(parent)
-        border_col = "#F43F5E" if is_error else "#C084FC"
+        border_col = "#F43F5E" if is_error else "#C7D2DC"
         self.setStyleSheet(f"""
             QFrame {{
-                background-color: rgba(16, 11, 30, 245);
+                background-color: rgba(28, 36, 44, 248);
                 border: 1px solid {border_col};
                 border-radius: 12px;
                 padding: 10px 16px;
@@ -166,20 +166,20 @@ class KraiSplashScreen(QSplashScreen):
         painter = QPainter(pm)
         painter.setRenderHint(QPainter.Antialiasing)
         grad = QLinearGradient(0, 0, 560, 320)
-        grad.setColorAt(0.0, QColor("#090614"))
-        grad.setColorAt(0.5, QColor("#180C33"))
-        grad.setColorAt(1.0, QColor("#080510"))
+        grad.setColorAt(0.0, QColor("#111820"))
+        grad.setColorAt(0.5, QColor("#29343E"))
+        grad.setColorAt(1.0, QColor("#10161C"))
         painter.fillRect(0, 0, 560, 320, grad)
-        painter.setPen(QPen(QColor("#C084FC"), 2))
+        painter.setPen(QPen(QColor("#C7D2DC"), 2))
         painter.drawRoundedRect(4, 4, 552, 312, 18, 18)
         if os.path.exists(logo_path):
             painter.drawPixmap(222, 36, QPixmap(logo_path).scaled(116, 116, Qt.KeepAspectRatio, Qt.SmoothTransformation))
-        painter.setPen(QColor("#F3E8FF"))
+        painter.setPen(QColor("#F1F5F8"))
         painter.setFont(QFont("Segoe UI", 28, QFont.Black))
         painter.drawText(QRectF(0, 165, 560, 44), Qt.AlignCenter, "KRAI PLAYER")
         painter.setPen(QColor("#C084FC"))
         painter.setFont(QFont("Segoe UI", 11, QFont.DemiBold))
-        painter.drawText(QRectF(0, 212, 560, 28), Qt.AlignCenter, "BLACK NEON EDITION  •  WINDOWS x64")
+        painter.drawText(QRectF(0, 212, 560, 28), Qt.AlignCenter, "PREMIUM SILVER  •  WINDOWS x64")
         painter.end()
         super().__init__(pm)
         self.setWindowFlag(Qt.WindowStaysOnTopHint)
