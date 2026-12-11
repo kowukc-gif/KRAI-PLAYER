@@ -639,20 +639,58 @@ class KraiMainWindow(QMainWindow):
             NeonToast(self, f"Субтитры подключены: {os.path.basename(path)}")
 
     def toggle_fullscreen(self):
-        if not self._is_fullscreen:
-            self.sidebar.hide()
-            self.transport_bar.hide()
-            self.showFullScreen()
-            self._is_fullscreen = True
-        else:
+        if self._is_fullscreen:
             self.exit_fullscreen()
+            return
+
+        if not self.engine.current_path or not self.video_surface:
+            return
+
+        # Use a dedicated native video window. The main window contains many
+        # panels, so maximizing it does not resize/reparent LibVLC's HWND.
+        self._fullscreen_window = QWidget(None, Qt.Window)
+        self._fullscreen_window.setWindowTitle("KRAI PLAYER — Видео")
+        self._fullscreen_window.setStyleSheet("background-color: #000000;")
+        layout = QVBoxLayout(self._fullscreen_window)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self._fullscreen_video_surface = QWidget(self._fullscreen_window)
+        self._fullscreen_video_surface.setAttribute(Qt.WA_NativeWindow, True)
+        self._fullscreen_video_surface.setStyleSheet("background-color: #000000;")
+        layout.addWidget(self._fullscreen_video_surface)
+        self._fullscreen_window.setFocusPolicy(Qt.StrongFocus)
+        QShortcut(
+            QKeySequence(Qt.Key_Escape),
+            self._fullscreen_window,
+            activated=self.exit_fullscreen,
+        )
+        self._fullscreen_window.showFullScreen()
+        self._is_fullscreen = True
+        # Wait until Windows creates the native fullscreen handle before
+        # assigning LibVLC's video output to it.
+        QTimer.singleShot(
+            150,
+            lambda: self.engine.set_video_output(
+                int(self._fullscreen_video_surface.winId())
+            ) if self._is_fullscreen and self._fullscreen_video_surface else None
+        )
 
     def exit_fullscreen(self):
-        if self._is_fullscreen:
-            self.showNormal()
-            self.sidebar.show()
-            self.transport_bar.show()
-            self._is_fullscreen = False
+        if not self._is_fullscreen:
+            return
+        self._is_fullscreen = False
+        if getattr(self, "_fullscreen_window", None):
+            self._fullscreen_window.hide()
+            self._fullscreen_window.deleteLater()
+            self._fullscreen_window = None
+            self._fullscreen_video_surface = None
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+        # Restore the embedded video target after the fullscreen HWND is gone.
+        QTimer.singleShot(
+            120,
+            lambda: self.engine.set_video_output(int(self.video_surface.winId()))
+        )
 
     def on_eq_preset_changed(self, preset_name: str):
         if preset_name in EQ_PRESETS:
