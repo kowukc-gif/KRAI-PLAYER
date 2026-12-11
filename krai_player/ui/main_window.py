@@ -623,10 +623,18 @@ class KraiMainWindow(QMainWindow):
         right = QFrame()
         right.setProperty("class", "GlassPanel")
         rl = QVBoxLayout(right)
+        music_actions = QHBoxLayout()
+        music_actions.addStretch()
         play_all = QPushButton("▶ Играть всё")
         play_all.setProperty("class", "NeonPrimary")
         play_all.clicked.connect(self.play_all_music)
-        rl.addWidget(play_all, 0, Qt.AlignRight)
+        music_actions.addWidget(play_all)
+        clear_queue_btn = QPushButton("Очистить очередь")
+        clear_queue_btn.setProperty("class", "NeonSecondary")
+        clear_queue_btn.setToolTip("Очистить очередь воспроизведения, не удаляя музыку из медиатеки")
+        clear_queue_btn.clicked.connect(self.clear_play_queue)
+        music_actions.addWidget(clear_queue_btn)
+        rl.addLayout(music_actions)
         self.music_list = QListWidget()
         self.music_list.setDragDropMode(QListWidget.InternalMove)
         self.music_list.setDefaultDropAction(Qt.MoveAction)
@@ -1161,6 +1169,12 @@ class KraiMainWindow(QMainWindow):
         tracks = [self.music_list.item(i).data(Qt.UserRole) for i in range(self.music_list.count())]
         if tracks:
             self.play_media_item(tracks[0], queue=tracks)
+
+    def clear_play_queue(self):
+        """Clear upcoming playback items without deleting library files or stopping the current track."""
+        self.play_queue = []
+        self.queue_index = -1
+        NeonToast(self, "Очередь очищена. Текущий трек продолжает играть.")
 
     def play_next(self):
         if not self.play_queue:
