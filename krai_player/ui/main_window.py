@@ -6,13 +6,122 @@ from PySide6.QtGui import QIcon, QPixmap, QKeySequence, QShortcut, QDragEnterEve
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QFrame, QStackedWidget, QLineEdit, QComboBox, QSlider, QFileDialog,
-    QScrollArea, QGridLayout, QListWidget, QListWidgetItem, QInputDialog, QCheckBox
+    QScrollArea, QGridLayout, QListWidget, QListWidgetItem, QInputDialog, QCheckBox,
+    QMenu
 )
 from ..core.database import MediaDatabase
 from ..core.metadata import extract_metadata, classify_file, LibraryScannerWorker
 from ..core.engine import KraiPlaybackEngine, EQ_PRESETS
-from .theme import BLACK_NEON_QSS
+from .theme import BLACK_NEON_QSS, THEME_NAMES, get_theme_stylesheet
 from .widgets import apply_neon_glow, format_ms, NeonVisualizerWidget, MediaPosterCard, NeonToast
+
+
+class WinampMiniPlayer(QWidget):
+    """Compact always-on-top transport window inspired by classic Winamp mini mode."""
+    def __init__(self, main_window):
+        super().__init__(None, Qt.Window | Qt.WindowStaysOnTopHint | Qt.WindowTitleHint)
+        self.main_window = main_window
+        self.setWindowTitle("KRAI PLAYER — Mini")
+        self.setFixedSize(390, 142)
+        self.setStyleSheet("""
+            QWidget { background: #100A1C; color: #F3E8FF; }
+            QLabel { color: #F3E8FF; }
+            QPushButton { background: #28183E; color: #FFFFFF; border: 1px solid #A855F7; border-radius: 8px; min-width: 34px; min-height: 30px; font-weight: 700; }
+            QPushButton:hover { background: #5B21B6; }
+            QSlider::groove:horizontal { height: 5px; background: #392653; border-radius: 2px; }
+            QSlider::sub-page:horizontal { background: #C084FC; border-radius: 2px; }
+            QSlider::handle:horizontal { background: #FFFFFF; width: 10px; margin: -4px 0; border-radius: 5px; }
+        """)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(10, 8, 10, 8)
+        layout.setSpacing(5)
+        top = QHBoxLayout()
+        self.title_label = QLabel("KRAI PLAYER")
+        self.title_label.setStyleSheet("font-weight: 800; color: #E9D5FF;")
+        top.addWidget(self.title_label, 1)
+        restore = QPushButton("↗")
+        restore.setToolTip("Открыть основное окно")
+        restore.clicked.connect(self.restore_main)
+        top.addWidget(restore)
+        layout.addLayout(top)
+        controls = QHBoxLayout()
+        prev = QPushButton("⏮")
+        prev.clicked.connect(main_window.play_previous)
+        controls.addWidget(prev)
+        self.play_button = QPushButton("▶")
+        self.play_button.clicked.connect(main_window.engine.toggle_play_pause)
+        controls.addWidget(self.play_button)
+        nxt = QPushButton("⏭")
+        nxt.clicked.connect(main_window.play_next)
+        controls.addWidget(nxt)
+        self.time_label = QPushButton("00:00 / 00:00")
+        self.time_label.setFlat(True)
+        self.time_label.setCursor(Qt.PointingHandCursor)
+        self.time_label.setToolTip("Нажмите, чтобы переключить прошедшее и оставшееся время")
+        self.time_label.clicked.connect(main_window.toggle_time_display)
+        controls.addWidget(self.time_label)
+        layout.addLayout(controls)
+        self.seek = QSlider(Qt.Horizontal)
+        self.seek.setRange(0, 1000)
+        self._seeking = False
+        self.seek.sliderPressed.connect(lambda: setattr(self, "_seeking", True))
+        self.seek.sliderReleased.connect(self.seek_to_position)
+        layout.addWidget(self.seek)
+
+    def update_track(self, info):
+        title = info.get("title", "Без названия")
+        artist = info.get("artist", "")
+        self.title_label.setText(f"{title} — {artist}" if artist else title)
+
+    def update_state(self, state):
+        self.play_button.setText("⏸" if state == "playing" else "▶")
+
+    def update_position(self, current_ms, duration_ms):
+        if not self._seeking and duration_ms > 0:
+            self.seek.setValue(int(current_ms * 1000 / duration_ms))
+        self.time_label.setText(self.main_window.format_time_display(current_ms, duration_ms))
+
+    def seek_to_position(self):
+        self._seeking = False
+        duration = self.main_window.engine.get_duration_ms()
+        if duration > 0:
+            self.main_window.engine.seek_ms(int(self.seek.value() * duration / 1000))
+
+    def restore_main(self):
+        self.hide()
+        self.main_window.showNormal()
+        self.main_window.raise_()
+        self.main_window.activateWindow()
+
+    def closeEvent(self, event):
+        event.accept()
+        if not getattr(self.main_window, "_closing", False):
+            self.main_window.showNormal()
+
+
+class FullscreenVideoSurface(QWidget):
+    """Отдельная нативная поверхность LibVLC для полноэкранного видео."""
+    def __init__(self, on_exit, parent=None):
+        super().__init__(parent, Qt.Window | Qt.FramelessWindowHint)
+        self._on_exit = on_exit
+        self.setObjectName("FullscreenVideoSurface")
+        self.setAttribute(Qt.WA_NativeWindow, True)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.setStyleSheet("QWidget#FullscreenVideoSurface { background: #000000; border: none; }")
+        self._escape_shortcut = QShortcut(QKeySequence(Qt.Key_Escape), self)
+        self._escape_shortcut.setContext(Qt.WindowShortcut)
+        self._escape_shortcut.activated.connect(self._on_exit)
+
+    def mouseDoubleClickEvent(self, event):
+        self._on_exit()
+        event.accept()
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Escape:
+            self._on_exit()
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
 
 class KraiMainWindow(QMainWindow):
@@ -29,13 +138,17 @@ class KraiMainWindow(QMainWindow):
         self._is_seeking = False
         self._is_fullscreen = False
         self._last_saved_pos = 0
+        self._mini_player: WinampMiniPlayer | None = None
+        self._show_remaining_time = False
+        self._closing = False
 
         self.setWindowTitle("KRAI PLAYER — Black Neon Edition")
         self.resize(1380, 860)
         if os.path.exists(logo_path):
             self.setWindowIcon(QIcon(logo_path))
         self.setAcceptDrops(True)
-        self.setStyleSheet(BLACK_NEON_QSS)
+        saved_theme = self.db.get_setting("theme", "black_neon")
+        self.setStyleSheet(get_theme_stylesheet(saved_theme))
 
         self._build_ui()
         self._connect_signals()
@@ -179,6 +292,8 @@ class KraiMainWindow(QMainWindow):
         self.video_surface.setMinimumHeight(340)
         self.video_surface.setStyleSheet("background-color: #000000; border: 1px solid rgba(168,85,247,0.4); border-radius: 12px;")
         self.video_surface.setAttribute(Qt.WA_NativeWindow, True)
+        self.video_surface.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.video_surface.customContextMenuRequested.connect(self.show_video_context_menu)
         lay.addWidget(self.video_surface, 3)
 
         tools = QFrame()
@@ -215,6 +330,59 @@ class KraiMainWindow(QMainWindow):
         tl.addWidget(fs_btn)
         lay.addWidget(tools)
 
+        picture = QFrame()
+        picture.setProperty("class", "GlassPanel")
+        picture_row = QHBoxLayout(picture)
+        picture_row.setContentsMargins(10, 6, 10, 6)
+
+        picture_row.addWidget(QLabel("Кадр:"))
+        frame_btn = QPushButton("Следующий кадр")
+        frame_btn.setProperty("class", "NeonSecondary")
+        frame_btn.clicked.connect(self.engine.step_frame)
+        picture_row.addWidget(frame_btn)
+
+        snapshot_btn = QPushButton("Снимок")
+        snapshot_btn.setProperty("class", "NeonSecondary")
+        snapshot_btn.clicked.connect(self.save_video_snapshot)
+        picture_row.addWidget(snapshot_btn)
+
+        picture_row.addSpacing(8)
+        picture_row.addWidget(QLabel("Соотношение:"))
+        self.aspect_combo = QComboBox()
+        for label, value in [("Авто", ""), ("16:9", "16:9"), ("4:3", "4:3"), ("1:1", "1:1"), ("2.35:1", "2.35:1")]:
+            self.aspect_combo.addItem(label, value)
+        self.aspect_combo.currentIndexChanged.connect(lambda: self.engine.set_video_aspect_ratio(self.aspect_combo.currentData() or None))
+        picture_row.addWidget(self.aspect_combo)
+
+        picture_row.addWidget(QLabel("Масштаб:"))
+        self.zoom_combo = QComboBox()
+        for label, value in [("Авто", 0.0), ("50%", 0.5), ("100%", 1.0), ("150%", 1.5), ("200%", 2.0)]:
+            self.zoom_combo.addItem(label, value)
+        self.zoom_combo.currentIndexChanged.connect(lambda: self.engine.set_video_scale(float(self.zoom_combo.currentData() or 0.0)))
+        picture_row.addWidget(self.zoom_combo)
+        picture_row.addStretch()
+        lay.addWidget(picture)
+
+        adjustments = QFrame()
+        adjustments.setProperty("class", "GlassPanel")
+        adj_row = QHBoxLayout(adjustments)
+        adj_row.setContentsMargins(10, 4, 10, 4)
+        self.video_adjustment_sliders = {}
+        for key, label in [("brightness", "Яркость"), ("contrast", "Контраст"), ("saturation", "Насыщенность")]:
+            adj_row.addWidget(QLabel(label))
+            slider = QSlider(Qt.Horizontal)
+            slider.setRange(50, 150)
+            slider.setValue(100)
+            slider.setFixedWidth(105)
+            slider.valueChanged.connect(lambda value, name=key: self.engine.set_video_adjustment(name, value / 100.0))
+            adj_row.addWidget(slider)
+            self.video_adjustment_sliders[key] = slider
+        reset_picture_btn = QPushButton("Сбросить")
+        reset_picture_btn.setProperty("class", "NeonSecondary")
+        reset_picture_btn.clicked.connect(self.reset_video_picture)
+        adj_row.addWidget(reset_picture_btn)
+        lay.addWidget(adjustments)
+
         self.video_scroll = QScrollArea()
         self.video_scroll.setWidgetResizable(True)
         self.video_scroll.setStyleSheet("border: none; background: transparent;")
@@ -240,7 +408,21 @@ class KraiMainWindow(QMainWindow):
         ll.addWidget(self.music_title_lbl)
         ll.addWidget(self.music_artist_lbl)
 
+        visualizer_row = QHBoxLayout()
+        visualizer_row.addWidget(QLabel("Визуализация:"))
+        self.visualizer_mode_combo = QComboBox()
+        self.visualizer_mode_combo.addItem("Spectrum", "bars")
+        self.visualizer_mode_combo.addItem("Mirror", "mirror")
+        self.visualizer_mode_combo.addItem("Waveform", "wave")
+        saved_visualizer = self.db.get_setting("visualizer_mode", "bars")
+        mode_index = self.visualizer_mode_combo.findData(saved_visualizer)
+        self.visualizer_mode_combo.setCurrentIndex(mode_index if mode_index >= 0 else 0)
+        self.visualizer_mode_combo.currentIndexChanged.connect(self.on_visualizer_mode_changed)
+        visualizer_row.addWidget(self.visualizer_mode_combo)
+        visualizer_row.addStretch()
+        ll.addLayout(visualizer_row)
         self.visualizer = NeonVisualizerWidget()
+        self.visualizer.set_mode(self.visualizer_mode_combo.currentData())
         ll.addWidget(self.visualizer)
 
         eq_top = QHBoxLayout()
@@ -276,8 +458,15 @@ class KraiMainWindow(QMainWindow):
         play_all.clicked.connect(self.play_all_music)
         rl.addWidget(play_all, 0, Qt.AlignRight)
         self.music_list = QListWidget()
+        self.music_list.setDragDropMode(QListWidget.InternalMove)
+        self.music_list.setDefaultDropAction(Qt.MoveAction)
+        self.music_list.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.music_list.customContextMenuRequested.connect(self.show_music_queue_menu)
         self.music_list.itemDoubleClicked.connect(self.on_music_item_double_clicked)
         rl.addWidget(self.music_list, 1)
+        queue_hint = QLabel("Перетаскивайте треки, чтобы менять порядок очереди")
+        queue_hint.setStyleSheet("color: #B794F4; font-size: 11px;")
+        rl.addWidget(queue_hint)
         lay.addWidget(right, 1)
         return page
 
@@ -358,6 +547,19 @@ class KraiMainWindow(QMainWindow):
         self.chk_autoscan.toggled.connect(lambda v: self.db.set_setting("auto_scan_on_start", "1" if v else "0"))
         pl.addWidget(self.chk_autoscan)
 
+        theme_row = QHBoxLayout()
+        theme_row.addWidget(QLabel("Оформление:"))
+        self.theme_combo = QComboBox()
+        for theme_name, theme_label in THEME_NAMES.items():
+            self.theme_combo.addItem(theme_label, theme_name)
+        current_theme = self.db.get_setting("theme", "black_neon")
+        theme_index = self.theme_combo.findData(current_theme)
+        self.theme_combo.setCurrentIndex(theme_index if theme_index >= 0 else 0)
+        self.theme_combo.currentIndexChanged.connect(self.on_theme_changed)
+        theme_row.addWidget(self.theme_combo)
+        theme_row.addStretch()
+        pl.addLayout(theme_row)
+
         sc_row = QHBoxLayout()
         sc_row.addWidget(QLabel("Масштабирование интерфейса:"))
         self.scale_combo = QComboBox()
@@ -425,7 +627,11 @@ class KraiMainWindow(QMainWindow):
         mid.addLayout(btns)
 
         seek = QHBoxLayout()
-        self.cur_time_lbl = QLabel("00:00")
+        self.cur_time_lbl = QPushButton("00:00")
+        self.cur_time_lbl.setFlat(True)
+        self.cur_time_lbl.setCursor(Qt.PointingHandCursor)
+        self.cur_time_lbl.setToolTip("Нажмите, чтобы показать оставшееся время")
+        self.cur_time_lbl.clicked.connect(self.toggle_time_display)
         self.seek_slider = QSlider(Qt.Horizontal)
         self.seek_slider.setRange(0, 1000)
         self.seek_slider.sliderPressed.connect(lambda: setattr(self, "_is_seeking", True))
@@ -452,6 +658,11 @@ class KraiMainWindow(QMainWindow):
         self.vol_lbl = QLabel("80%")
         vol.addWidget(self.vol_lbl)
         tl.addLayout(vol)
+        self.mini_player_btn = QPushButton("▣ Mini")
+        self.mini_player_btn.setProperty("class", "NeonSecondary")
+        self.mini_player_btn.setToolTip("Компактный мини-плеер поверх окон")
+        self.mini_player_btn.clicked.connect(self.toggle_mini_player)
+        tl.addWidget(self.mini_player_btn)
         parent_layout.addWidget(self.transport_bar)
 
     def _connect_signals(self):
@@ -461,6 +672,9 @@ class KraiMainWindow(QMainWindow):
         self.engine.tracks_updated.connect(self.on_tracks_updated)
         self.engine.error_occurred.connect(lambda msg: NeonToast(self, msg, is_error=True))
         self.engine.spectrum_updated.connect(self.visualizer.update_bars)
+        self.engine.state_changed.connect(self._sync_mini_player_state)
+        self.engine.position_changed.connect(self._sync_mini_player_position)
+        self.engine.media_loaded.connect(self._sync_mini_player_track)
 
     def _setup_shortcuts(self):
         QShortcut(QKeySequence(Qt.Key_Space), self, activated=self.engine.toggle_play_pause)
@@ -469,7 +683,27 @@ class KraiMainWindow(QMainWindow):
         QShortcut(QKeySequence(Qt.Key_Up), self, activated=lambda: self.vol_slider.setValue(min(125, self.vol_slider.value() + 5)))
         QShortcut(QKeySequence(Qt.Key_Down), self, activated=lambda: self.vol_slider.setValue(max(0, self.vol_slider.value() - 5)))
         QShortcut(QKeySequence("M"), self, activated=self.toggle_mute)
+        QShortcut(QKeySequence("N"), self, activated=self.play_next)
+        QShortcut(QKeySequence("P"), self, activated=self.play_previous)
+        QShortcut(QKeySequence("Ctrl+M"), self, activated=self.toggle_mini_player)
+        QShortcut(QKeySequence("Ctrl+O"), self, activated=self.dialog_open_files)
         QShortcut(QKeySequence("F"), self, activated=self.toggle_fullscreen)
+        QShortcut(QKeySequence("Ctrl+Right"), self, activated=lambda: self.engine.seek_relative_ms(60000))
+        QShortcut(QKeySequence("Ctrl+Left"), self, activated=lambda: self.engine.seek_relative_ms(-60000))
+        QShortcut(QKeySequence("Alt+Right"), self, activated=self.engine.step_frame)
+        QShortcut(QKeySequence("Alt+Left"), self, activated=lambda: self.engine.seek_relative_ms(-40))
+        QShortcut(QKeySequence("Ctrl+Shift+S"), self, activated=self.save_video_snapshot)
+        QShortcut(QKeySequence("["), self, activated=lambda: self.engine.adjust_subtitle_delay(-50000))
+        QShortcut(QKeySequence("]"), self, activated=lambda: self.engine.adjust_subtitle_delay(50000))
+        QShortcut(QKeySequence("Ctrl+["), self, activated=lambda: self.engine.adjust_audio_delay(-50000))
+        QShortcut(QKeySequence("Ctrl+]"), self, activated=lambda: self.engine.adjust_audio_delay(50000))
+        # ApplicationShortcut keeps video controls active while the main window is hidden in fullscreen.
+        for shortcut in self.findChildren(QShortcut):
+            if shortcut.key().toString() in {
+                "Ctrl+Right", "Ctrl+Left", "Alt+Right", "Alt+Left",
+                "Ctrl+Shift+S", "[", "]", "Ctrl+[", "Ctrl+]"
+            }:
+                shortcut.setContext(Qt.ApplicationShortcut)
         QShortcut(QKeySequence(Qt.Key_Escape), self, activated=self.exit_fullscreen)
 
     def _restore_saved_settings(self):
@@ -483,6 +717,57 @@ class KraiMainWindow(QMainWindow):
             self.eq_sliders[i].setValue(int(b * 10))
             self.eq_sliders[i].blockSignals(False)
         self.engine.set_equalizer(preamp, bands)
+
+    def _sync_mini_player_state(self, state):
+        if self._mini_player:
+            self._mini_player.update_state(state)
+
+    def _sync_mini_player_position(self, current_ms, duration_ms):
+        if self._mini_player:
+            self._mini_player.update_position(current_ms, duration_ms)
+
+    def _sync_mini_player_track(self, info):
+        if self._mini_player:
+            self._mini_player.update_track(info)
+
+    def toggle_mini_player(self):
+        if self._mini_player and self._mini_player.isVisible():
+            self._mini_player.restore_main()
+            return
+        if self._mini_player is None:
+            self._mini_player = WinampMiniPlayer(self)
+        self._mini_player.update_track(self.engine.current_media_info or {})
+        self._mini_player.update_state("playing" if self.engine.player and self.engine.player.is_playing() else "paused")
+        self._mini_player.show()
+        self._mini_player.raise_()
+        self.hide()
+
+    def on_visualizer_mode_changed(self, _index: int = -1):
+        mode = self.visualizer_mode_combo.currentData() or "bars"
+        self.visualizer.set_mode(mode)
+        self.db.set_setting("visualizer_mode", mode)
+
+    def show_music_queue_menu(self, position):
+        item = self.music_list.itemAt(position)
+        if not item:
+            return
+        menu = QMenu(self)
+        play_action = menu.addAction("Играть сейчас")
+        add_action = menu.addAction("Добавить в плейлист…")
+        chosen = menu.exec(self.music_list.mapToGlobal(position))
+        track = item.data(Qt.UserRole)
+        if chosen == play_action:
+            ordered = [self.music_list.item(i).data(Qt.UserRole) for i in range(self.music_list.count())]
+            self.play_media_item(track, queue=ordered)
+        elif chosen == add_action:
+            self.dialog_add_item_to_playlist(track)
+
+    def on_theme_changed(self, _index: int = -1):
+        theme_name = self.theme_combo.currentData()
+        if theme_name not in THEME_NAMES:
+            theme_name = "black_neon"
+        self.setStyleSheet(get_theme_stylesheet(theme_name))
+        self.db.set_setting("theme", theme_name)
 
     def switch_page(self, key: str):
         mapping = {"home": 0, "video": 1, "music": 2, "playlists": 3, "library": 4, "settings": 5}
@@ -554,7 +839,7 @@ class KraiMainWindow(QMainWindow):
             self.play_media_item(rec[0])
 
     def play_all_music(self):
-        tracks = self.db.get_all_media("audio")
+        tracks = [self.music_list.item(i).data(Qt.UserRole) for i in range(self.music_list.count())]
         if tracks:
             self.play_media_item(tracks[0], queue=tracks)
 
@@ -578,10 +863,23 @@ class KraiMainWindow(QMainWindow):
             elif self.repeat_mode == "all" or self.queue_index + 1 < len(self.play_queue):
                 self.play_next()
 
+    def format_time_display(self, cur_ms: int, dur_ms: int) -> str:
+        if self._show_remaining_time and dur_ms > 0:
+            return "-" + format_ms(max(0, dur_ms - cur_ms))
+        return format_ms(cur_ms)
+
+    def toggle_time_display(self):
+        self._show_remaining_time = not self._show_remaining_time
+        current = self.engine.get_position_ms()
+        duration = self.engine.get_duration_ms()
+        self.cur_time_lbl.setText(self.format_time_display(current, duration))
+        if self._mini_player:
+            self._mini_player.update_position(current, duration)
+
     def on_engine_position_changed(self, cur_ms: int, dur_ms: int):
         if not self._is_seeking and dur_ms > 0:
             self.seek_slider.setValue(int((cur_ms / dur_ms) * 1000))
-        self.cur_time_lbl.setText(format_ms(cur_ms))
+        self.cur_time_lbl.setText(self.format_time_display(cur_ms, dur_ms))
         self.tot_time_lbl.setText(format_ms(dur_ms))
         if abs(cur_ms - self._last_saved_pos) >= 5000 and self.engine.current_path:
             self._last_saved_pos = cur_ms
@@ -638,21 +936,92 @@ class KraiMainWindow(QMainWindow):
         if path and self.engine.add_subtitle_file(path):
             NeonToast(self, f"Субтитры подключены: {os.path.basename(path)}")
 
+    def save_video_snapshot(self):
+        if not self.engine.current_path:
+            NeonToast(self, "Сначала откройте видео", is_error=True)
+            return
+        default_name = os.path.splitext(os.path.basename(self.engine.current_path))[0] + "_snapshot.png"
+        path, _ = QFileDialog.getSaveFileName(self, "Сохранить кадр", default_name, "PNG (*.png);;JPEG (*.jpg *.jpeg)")
+        if path:
+            if self.engine.take_snapshot(path):
+                NeonToast(self, f"Кадр сохранён: {os.path.basename(path)}")
+            else:
+                NeonToast(self, "Не удалось сделать снимок кадра", is_error=True)
+
+    def reset_video_picture(self):
+        self.engine.reset_video_adjustments()
+        for slider in self.video_adjustment_sliders.values():
+            slider.blockSignals(True)
+            slider.setValue(100)
+            slider.blockSignals(False)
+        self.aspect_combo.setCurrentIndex(0)
+        self.zoom_combo.setCurrentIndex(0)
+
+    def show_video_context_menu(self, position):
+        menu = QMenu(self)
+        play_action = menu.addAction("Пауза / Продолжить")
+        menu.addSeparator()
+        forward_action = menu.addAction("Перемотать вперёд 10 секунд")
+        back_action = menu.addAction("Перемотать назад 10 секунд")
+        frame_action = menu.addAction("Следующий кадр")
+        menu.addSeparator()
+        snapshot_action = menu.addAction("Сохранить снимок кадра…")
+        menu.addSeparator()
+        subtitle_plus = menu.addAction("Субтитры: задержка +50 мс")
+        subtitle_minus = menu.addAction("Субтитры: задержка −50 мс")
+        audio_plus = menu.addAction("Аудио: задержка +50 мс")
+        audio_minus = menu.addAction("Аудио: задержка −50 мс")
+        menu.addSeparator()
+        fullscreen_action = menu.addAction("Полный экран / Оконный режим")
+        chosen = menu.exec(self.video_surface.mapToGlobal(position))
+        if chosen == play_action:
+            self.engine.toggle_play_pause()
+        elif chosen == forward_action:
+            self.engine.seek_relative_ms(10000)
+        elif chosen == back_action:
+            self.engine.seek_relative_ms(-10000)
+        elif chosen == frame_action:
+            self.engine.step_frame()
+        elif chosen == snapshot_action:
+            self.save_video_snapshot()
+        elif chosen == subtitle_plus:
+            self.engine.adjust_subtitle_delay(50000)
+        elif chosen == subtitle_minus:
+            self.engine.adjust_subtitle_delay(-50000)
+        elif chosen == audio_plus:
+            self.engine.adjust_audio_delay(50000)
+        elif chosen == audio_minus:
+            self.engine.adjust_audio_delay(-50000)
+        elif chosen == fullscreen_action:
+            self.toggle_fullscreen()
+
     def toggle_fullscreen(self):
-        if not self._is_fullscreen:
-            self.sidebar.hide()
-            self.transport_bar.hide()
-            self.showFullScreen()
-            self._is_fullscreen = True
-        else:
+        if self._is_fullscreen:
             self.exit_fullscreen()
+            return
+
+        # LibVLC должен получить HWND отдельного полноэкранного виджета:
+        # простое разворачивание главного окна не растягивает видеоповерхность.
+        self._fullscreen_video_window = FullscreenVideoSurface(self.exit_fullscreen)
+        self._fullscreen_video_window.showFullScreen()
+        self._fullscreen_video_window.winId()
+        self.engine.set_video_output(int(self._fullscreen_video_window.winId()))
+        self._is_fullscreen = True
+        self.hide()
+        self._fullscreen_video_window.setFocus()
 
     def exit_fullscreen(self):
-        if self._is_fullscreen:
-            self.showNormal()
-            self.sidebar.show()
-            self.transport_bar.show()
-            self._is_fullscreen = False
+        if not self._is_fullscreen:
+            return
+        # Сначала возвращаем видеовывод в исходную область, затем закрываем окно.
+        self.engine.set_video_output(int(self.video_surface.winId()))
+        if getattr(self, "_fullscreen_video_window", None):
+            self._fullscreen_video_window.close()
+            self._fullscreen_video_window.deleteLater()
+            self._fullscreen_video_window = None
+        self._is_fullscreen = False
+        self.showNormal()
+        self.switch_page("video")
 
     def on_eq_preset_changed(self, preset_name: str):
         if preset_name in EQ_PRESETS:
@@ -777,7 +1146,10 @@ class KraiMainWindow(QMainWindow):
             self.open_external_paths(paths)
 
     def closeEvent(self, event):
+        self._closing = True
         if self.engine.current_path:
             self.db.update_playback_progress(self.engine.current_path, self.engine.get_position_ms(), self.engine.get_duration_ms())
+        if self._mini_player:
+            self._mini_player.close()
         self.engine.release()
         super().closeEvent(event)

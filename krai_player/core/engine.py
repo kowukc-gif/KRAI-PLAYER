@@ -47,6 +47,12 @@ EQ_PRESETS: dict[str, tuple[float, list[float]]] = {
     "Jazz": (1.5, [4.0, 3.0, 1.5, 2.0, -1.5, -1.5, 0.0, 2.0, 3.5, 4.0]),
     "Classical": (1.0, [5.0, 4.0, 3.0, 2.0, -1.5, -1.5, 0.0, 2.5, 4.0, 5.0]),
     "Electronic": (2.0, [6.5, 5.5, 1.5, 0.0, -2.0, 2.0, 1.5, 4.5, 6.0, 6.5]),
+    "Hip-Hop": (2.0, [7.0, 5.5, 3.0, 1.0, -1.0, -1.0, 1.0, 2.5, 3.0, 3.5]),
+    "R&B": (1.5, [4.5, 3.0, 1.0, -1.0, -1.5, 1.0, 2.5, 3.0, 2.0, 1.5]),
+    "Vocal": (1.0, [-3.0, -2.0, -1.0, 1.5, 4.0, 4.5, 3.0, 1.0, 0.0, -1.0]),
+    "Dance": (2.0, [5.0, 4.0, 1.5, 0.0, 0.0, 2.0, 3.5, 4.0, 4.5, 4.0]),
+    "Reggae": (1.5, [4.0, 3.0, 1.5, -1.0, -1.5, -1.0, 0.5, 2.0, 2.5, 2.0]),
+    "Podcast": (0.5, [-2.0, -1.0, 0.0, 2.0, 3.5, 3.0, 1.5, 0.0, -1.0, -2.0]),
 }
 
 
@@ -73,6 +79,9 @@ class KraiPlaybackEngine(QObject):
         self._eq_preamp: float = 0.0
         self._eq_bands: list[float] = [0.0] * 10
         self._phase: float = 0.0
+        self._subtitle_delay_us: int = 0
+        self._audio_delay_us: int = 0
+        self._video_adjustments = {"brightness": 1.0, "contrast": 1.0, "saturation": 1.0}
 
         self._init_vlc()
 
@@ -301,6 +310,86 @@ class KraiPlaybackEngine(QObject):
             self.player.set_equalizer(self.equalizer)
         except Exception:
             pass
+
+    # --- Video controls inspired by desktop media players ---
+    def step_frame(self):
+        if not self.player:
+            return
+        try:
+            self.player.pause()
+            self.player.next_frame()
+            self._last_state = "paused"
+            self.state_changed.emit("paused")
+        except Exception:
+            pass
+
+    def set_video_aspect_ratio(self, ratio: str | None):
+        if not self.player:
+            return
+        try:
+            self.player.video_set_aspect_ratio(ratio.encode("ascii") if ratio else None)
+        except Exception:
+            try:
+                self.player.video_set_aspect_ratio(ratio)
+            except Exception:
+                pass
+
+    def set_video_scale(self, scale: float):
+        if not self.player:
+            return
+        try:
+            self.player.video_set_scale(max(0.0, min(4.0, float(scale))))
+        except Exception:
+            pass
+
+    def set_video_adjustment(self, name: str, value: float):
+        options = {"contrast": 1, "brightness": 2, "saturation": 3}
+        if not self.player or name not in options:
+            return
+        value = max(0.0, min(2.0, float(value)))
+        try:
+            self.player.video_set_adjust_int(0, 1)
+            self.player.video_set_adjust_float(options[name], value)
+            self._video_adjustments[name] = value
+        except Exception:
+            pass
+
+    def reset_video_adjustments(self):
+        self._video_adjustments = {"brightness": 1.0, "contrast": 1.0, "saturation": 1.0}
+        if self.player:
+            try:
+                self.player.video_set_adjust_float(2, 1.0)
+                self.player.video_set_adjust_float(1, 1.0)
+                self.player.video_set_adjust_float(3, 1.0)
+                self.player.video_set_adjust_int(0, 0)
+            except Exception:
+                pass
+
+    def adjust_subtitle_delay(self, delta_us: int):
+        if not self.player:
+            return
+        self._subtitle_delay_us = max(-5000000, min(5000000, self._subtitle_delay_us + int(delta_us)))
+        try:
+            self.player.video_set_spu_delay(self._subtitle_delay_us)
+        except Exception:
+            pass
+
+    def adjust_audio_delay(self, delta_us: int):
+        if not self.player:
+            return
+        self._audio_delay_us = max(-5000000, min(5000000, self._audio_delay_us + int(delta_us)))
+        try:
+            self.player.audio_set_delay(self._audio_delay_us)
+        except Exception:
+            pass
+
+    def take_snapshot(self, file_path: str) -> bool:
+        if not self.player or not file_path:
+            return False
+        try:
+            return self.player.video_take_snapshot(0, file_path, 0, 0) == 0
+        except Exception:
+            return False
 
     def get_position_ms(self) -> int:
         if not self.player:

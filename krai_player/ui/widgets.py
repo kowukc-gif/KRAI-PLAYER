@@ -3,7 +3,7 @@ from PySide6.QtCore import Qt, Signal, QTimer, QRectF
 from PySide6.QtGui import QPainter, QColor, QLinearGradient, QPixmap, QFont, QBrush, QPen
 from PySide6.QtWidgets import (
     QWidget, QFrame, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QGraphicsDropShadowEffect, QSplashScreen
+    QGraphicsDropShadowEffect, QSplashScreen, QPainterPath
 )
 
 
@@ -29,7 +29,12 @@ class NeonVisualizerWidget(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.bars = [0.06] * 32
+        self.mode = "bars"
         self.setMinimumHeight(90)
+
+    def set_mode(self, mode: str):
+        self.mode = mode if mode in ("bars", "mirror", "wave") else "bars"
+        self.update()
 
     def update_bars(self, values: list[float]):
         self.bars = values
@@ -42,19 +47,37 @@ class NeonVisualizerWidget(QWidget):
         n = len(self.bars)
         if n == 0:
             return
-        gap = 5
-        bar_w = max(4.0, (w - gap * (n + 1)) / n)
+        if self.mode == "wave":
+            path = QPainterPath()
+            for i, value in enumerate(self.bars):
+                x = 8 + (w - 16) * i / max(1, n - 1)
+                y = h / 2 - (value - 0.5) * h * 0.78
+                if i == 0:
+                    path.moveTo(x, y)
+                else:
+                    path.lineTo(x, y)
+            painter.setPen(QPen(QColor(168, 85, 247, 65), 7))
+            painter.drawPath(path)
+            painter.setPen(QPen(QColor("#C084FC"), 2.4))
+            painter.drawPath(path)
+            return
+        gap = 4
+        bar_w = max(3.0, (w - gap * (n + 1)) / n)
         for i, val in enumerate(self.bars):
-            bh = max(4.0, val * (h - 12))
+            bh = max(4.0, val * (h / 2 - 7 if self.mode == "mirror" else h - 12))
             x = gap + i * (bar_w + gap)
-            y = h - bh - 4
-            grad = QLinearGradient(x, h, x, y)
+            grad = QLinearGradient(x, h, x, 0)
             grad.setColorAt(0.0, QColor("#6B21A8"))
             grad.setColorAt(0.55, QColor("#A855F7"))
             grad.setColorAt(1.0, QColor("#F3E8FF"))
             painter.setBrush(QBrush(grad))
             painter.setPen(Qt.NoPen)
-            painter.drawRoundedRect(QRectF(x, y, bar_w, bh), 3.5, 3.5)
+            if self.mode == "mirror":
+                center = h / 2
+                painter.drawRoundedRect(QRectF(x, center - bh, bar_w, bh - 1), 2, 2)
+                painter.drawRoundedRect(QRectF(x, center + 1, bar_w, bh - 1), 2, 2)
+            else:
+                painter.drawRoundedRect(QRectF(x, h - bh - 4, bar_w, bh), 3, 3)
 
 
 class MediaPosterCard(QFrame):
