@@ -716,15 +716,8 @@ class KraiMainWindow(QMainWindow):
         style_label.setStyleSheet("color: #AEBBC6; font-size: 9px; font-weight: 800; letter-spacing: 1px;")
         style_row.addWidget(style_label)
         style_row.addStretch()
-        self._visualizer_style_buttons = {}
-        for style_name, label in (
-            ("metal", "SPECTRUM"),
-            ("waves", "WAVES"),
-            ("pulse", "PULSE"),
-        ):
-            button = self._create_visualizer_style_button(style_name, label)
-            self._visualizer_style_buttons[style_name] = button
-            style_row.addWidget(button)
+        self._visualizer_style_selector = self._create_visualizer_style_selector()
+        style_row.addWidget(self._visualizer_style_selector)
         ll.addLayout(style_row)
         self._visualizer_layout_index = ll.count()
         ll.addWidget(self.visualizer, 1)
@@ -920,41 +913,61 @@ class KraiMainWindow(QMainWindow):
         tl.addLayout(vol)
         parent_layout.addWidget(self.transport_bar)
 
-    def _create_visualizer_style_button(self, style_name, label, large=False):
-        button = QPushButton(label)
-        button.setCheckable(True)
+    def _create_visualizer_style_selector(self, large=False):
+        button = QPushButton("ОФОРМЛЕНИЕ  ▾")
         button.setCursor(Qt.PointingHandCursor)
-        button.setFixedHeight(34 if large else 27)
-        button.setMinimumWidth(118 if large else 76)
+        button.setFixedHeight(36 if large else 30)
+        button.setMinimumWidth(178 if large else 150)
         button.setStyleSheet("""
             QPushButton {
-                color: rgba(224, 233, 241, 0.78);
-                background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-                    stop:0 rgba(112, 127, 141, 0.34), stop:1 rgba(31, 40, 49, 0.58));
-                border: 1px solid rgba(218, 230, 240, 0.18);
-                border-top: 1px solid rgba(255, 255, 255, 0.28);
-                border-radius: 9px;
-                padding: 4px 10px;
-                font-size: 9px;
-                font-weight: 800;
-                letter-spacing: 0.6px;
+                color: #EAF1F6;
+                background: qlineargradient(x1:0,y1:0,x2:0,y2:1,
+                    stop:0 rgba(150,166,180,.72), stop:.45 rgba(64,78,91,.88),
+                    stop:1 rgba(25,34,43,.94));
+                border: 1px solid rgba(235,244,250,.34);
+                border-top: 1px solid rgba(255,255,255,.62);
+                border-radius: 10px;
+                padding: 5px 13px;
+                font-size: 10px;
+                font-weight: 850;
+                letter-spacing: .5px;
+                text-align: left;
             }
-            QPushButton:hover {
-                color: #FFFFFF;
-                border-color: rgba(237, 245, 251, 0.55);
-                background: rgba(168, 185, 199, 0.25);
-            }
-            QPushButton:checked {
-                color: #131B22;
-                border: 1px solid rgba(255, 255, 255, 0.88);
-                background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-                    stop:0 rgba(248, 251, 253, 0.98), stop:0.48 rgba(190, 204, 216, 0.94),
-                    stop:1 rgba(119, 137, 152, 0.96));
-            }
+            QPushButton:hover { border-color: #F4F8FB; color: #FFFFFF; }
+            QPushButton:pressed { background: #26323D; }
         """)
-        button.clicked.connect(
-            lambda checked=False, selected=style_name: self.set_visualizer_style(selected)
+        menu = QMenu(button)
+        menu.setStyleSheet("""
+            QMenu { background: #202A34; color: #EEF3F7; border: 1px solid rgba(225,237,246,.34); border-radius: 11px; padding: 7px; }
+            QMenu::item { padding: 9px 28px 9px 13px; border-radius: 7px; min-width: 190px; }
+            QMenu::item:selected { background: rgba(170,190,207,.28); color: #FFFFFF; }
+            QMenu::item:checked { color: #FFFFFF; background: rgba(183,202,218,.20); }
+        """)
+        self._visualizer_style_actions = getattr(self, "_visualizer_style_actions", [])
+        actions = {}
+        choices = (
+            ("metal", "✦  Premium Spectrum"),
+            ("neon", "〰  Neon Wave"),
+            ("classic", "▥  Classic Equalizer"),
+            ("glass", "▤  Glass Spectrum"),
+            ("waves", "≈  Liquid Waves"),
+            ("circular", "◉  Circular"),
+            ("particles", "✧  Particles"),
+            ("pulse", "●  Bass Pulse"),
+            ("minimal", "／  Minimal"),
         )
+        for style_name, label in choices:
+            action = menu.addAction(label)
+            action.setCheckable(True)
+            action.setData(style_name)
+            actions[style_name] = action
+        menu.triggered.connect(
+            lambda action: self.set_visualizer_style(str(action.data()))
+        )
+        button.setMenu(menu)
+        button._style_actions = actions
+        self._visualizer_style_actions.append(actions)
+        self._sync_visualizer_style_buttons()
         return button
 
     def set_visualizer_style(self, style_name):
@@ -964,13 +977,14 @@ class KraiMainWindow(QMainWindow):
 
     def _sync_visualizer_style_buttons(self):
         selected = self.visualizer.style_name
-        groups = [
-            getattr(self, "_visualizer_style_buttons", {}),
-            getattr(self, "_visualizer_fullscreen_style_buttons", {}),
-        ]
-        for group in groups:
-            for name, button in group.items():
-                button.setChecked(name == selected)
+        for actions in getattr(self, "_visualizer_style_actions", []):
+            for name, action in actions.items():
+                action.setChecked(name == selected)
+        label = self.visualizer.STYLE_LABELS.get(selected, "PREMIUM SPECTRUM")
+        for selector_name in ("_visualizer_style_selector", "_visualizer_fullscreen_style_selector"):
+            selector = getattr(self, selector_name, None)
+            if selector:
+                selector.setText(f"{label}  ▾")
 
     def _build_visualizer_fullscreen_controls(self, parent):
         panel = QFrame(parent)
@@ -991,28 +1005,19 @@ class KraiMainWindow(QMainWindow):
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(30, 15, 30, 15)
         layout.setSpacing(10)
-
         header = QHBoxLayout()
         title = QLabel("KRAI  /  VISUAL EXPERIENCE")
         title.setStyleSheet("font-size: 11px; font-weight: 900; letter-spacing: 1.6px; color: #F7FAFC;")
         header.addWidget(title)
         header.addStretch()
-        hint = QLabel("ПЕРЕКЛЮЧИТЕ РЕЖИМ  •  DOUBLE CLICK / ESC — ВЫХОД")
+        hint = QLabel("ВЫБЕРИТЕ ОФОРМЛЕНИЕ  •  DOUBLE CLICK / ESC — ВЫХОД")
         hint.setStyleSheet("font-size: 9px; font-weight: 700; color: #AEBBC6;")
         header.addWidget(hint)
         layout.addLayout(header)
-
         modes = QHBoxLayout()
         modes.addStretch()
-        self._visualizer_fullscreen_style_buttons = {}
-        for style_name, label in (
-            ("metal", "01  METAL SPECTRUM"),
-            ("waves", "02  LIQUID WAVES"),
-            ("pulse", "03  BASS PULSE"),
-        ):
-            button = self._create_visualizer_style_button(style_name, label, large=True)
-            self._visualizer_fullscreen_style_buttons[style_name] = button
-            modes.addWidget(button)
+        self._visualizer_fullscreen_style_selector = self._create_visualizer_style_selector(large=True)
+        modes.addWidget(self._visualizer_fullscreen_style_selector)
         modes.addStretch()
         layout.addLayout(modes)
         self._sync_visualizer_style_buttons()
@@ -1713,7 +1718,7 @@ class KraiMainWindow(QMainWindow):
         self._visualizer_fullscreen_window = None
         self._visualizer_fullscreen_escape = None
         self._visualizer_fullscreen_controls = None
-        self._visualizer_fullscreen_style_buttons = {}
+        self._visualizer_fullscreen_style_selector = None
 
     def on_eq_preset_changed(self, preset_name: str):
         if preset_name in EQ_PRESETS:
