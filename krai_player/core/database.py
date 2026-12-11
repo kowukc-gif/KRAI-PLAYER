@@ -293,15 +293,14 @@ class MediaDatabase:
         self.conn.commit()
 
     def prune_missing_files(self) -> int:
-        cur = self.conn.execute("SELECT id, file_path FROM media_items")
-        removed = 0
-        for row in cur.fetchall():
-            if not os.path.exists(row["file_path"]):
-                self.conn.execute("DELETE FROM media_items WHERE id = ?", (row["id"],))
-                removed += 1
-        if removed:
-            self.conn.commit()
-        return removed
+        """Count missing media without deleting library records or playlist history.
+
+        Files may be temporarily offline (external drives, network shares, renamed
+        folders). Deleting their rows here would cascade-delete playlist entries
+        and permanently lose favorites and playback history.
+        """
+        cur = self.conn.execute("SELECT file_path FROM media_items")
+        return sum(1 for row in cur.fetchall() if not os.path.exists(row["file_path"]))
 
     # --- Playlists ---
     def create_playlist(self, name: str) -> int:
