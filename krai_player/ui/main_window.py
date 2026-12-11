@@ -879,7 +879,7 @@ class KraiMainWindow(QMainWindow):
         window = ImmersiveVisualizerWindow(accent, mode, self)
         self._immersive_visualizer = window
         self.engine.spectrum_updated.connect(window.update_bars)
-        window.destroyed.connect(lambda: self._disconnect_immersive_visualizer(window))
+        window.closed.connect(self._disconnect_immersive_visualizer)
         window.showFullScreen()
         window.setFocus()
 
@@ -888,7 +888,8 @@ class KraiMainWindow(QMainWindow):
             self.engine.spectrum_updated.disconnect(window.update_bars)
         except (RuntimeError, TypeError):
             pass
-        self._immersive_visualizer = None
+        if getattr(self, "_immersive_visualizer", None) is window:
+            self._immersive_visualizer = None
 
     def on_visualizer_mode_changed(self, _index: int = -1):
         mode = self.visualizer_mode_combo.currentData() or "spectrum"
