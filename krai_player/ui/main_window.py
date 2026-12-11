@@ -4,7 +4,7 @@ import json
 import random
 import re
 import sys
-from PySide6.QtCore import Qt, QTimer, QPropertyAnimation, QEasingCurve
+from PySide6.QtCore import Qt, QTimer, QPropertyAnimation, QEasingCurve, QAbstractNativeEventFilter, QCoreApplication
 from PySide6.QtGui import QIcon, QPixmap, QKeySequence, QShortcut, QDragEnterEvent, QDropEvent, QCursor
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
@@ -435,6 +435,39 @@ class FullscreenWindow(QWidget):
         self._exit_callback()
 
 
+class FullscreenWheelEventFilter(QAbstractNativeEventFilter):
+    """Catch wheel messages before a focused native child widget can swallow them."""
+
+    def __init__(self, owner):
+        super().__init__()
+        self._owner = owner
+
+    def nativeEventFilter(self, eventType, message):
+        if sys.platform != "win32":
+            return False, 0
+        msg = _read_native_message(message)
+        if msg is None or int(msg.message) != 0x020A:  # WM_MOUSEWHEEL
+            return False, 0
+
+        window = getattr(self._owner, "_fullscreen_window", None)
+        if not window or not window.isVisible():
+            window = getattr(self._owner, "_visualizer_fullscreen_window", None)
+        if not window or not window.isVisible():
+            return False, 0
+
+        local_position = window.mapFromGlobal(QCursor.pos())
+        if not window.rect().contains(local_position):
+            return False, 0
+        controls = getattr(window, "_controls_overlay", None)
+        if controls and controls.isVisible() and controls.geometry().contains(local_position):
+            # Leave the visible transport panel's sliders to handle their own wheel input.
+            return False, 0
+
+        delta = ctypes.c_short((int(msg.wParam) >> 16) & 0xFFFF).value
+        window._handle_volume_wheel(delta)
+        return True, 0
+
+
 class KraiMainWindow(QMainWindow):
     def __init__(self, logo_path: str, initial_files: list[str] | None = None):
         super().__init__()
@@ -462,6 +495,10 @@ class KraiMainWindow(QMainWindow):
         self._setup_shortcuts()
         self._restore_saved_settings()
         self._refresh_repeat_icon()
+        self._native_wheel_filter = FullscreenWheelEventFilter(self)
+        app = QCoreApplication.instance()
+        if app is not None:
+            app.installNativeEventFilter(self._native_wheel_filter)
         self.refresh_all_views()
 
         if self.db.get_setting("auto_scan_on_start", "1") == "1" and self.db.get_watched_folders():
@@ -1716,5 +1753,8 @@ class KraiMainWindow(QMainWindow):
 
     def closeEvent(self, event):
         self.save_current_progress()
+        app = QCoreApplication.instance()
+        if app is not None and getattr(self, "_native_wheel_filter", None):
+            app.removeNativeEventFilter(self._native_wheel_filter)
         self.engine.release()
         super().closeEvent(event)
