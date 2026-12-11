@@ -1327,12 +1327,7 @@ class KraiMainWindow(QMainWindow):
                 font-size: 13px;
                 font-weight: 700;
             }
-            QFrame#FullscreenControls QPushButton {
-                min-height: 34px;
-                padding-left: 12px;
-                padding-right: 12px;
-                border-radius: 9px;
-            }
+            /* Transport buttons inherit the shared metallic TransportBtn / PlayHeroBtn theme. */
             QFrame#FullscreenControls QSlider::groove:horizontal {
                 height: 5px;
                 background: rgba(160, 174, 186, 0.34);
@@ -1362,14 +1357,14 @@ class KraiMainWindow(QMainWindow):
 
         more_btn = PremiumIconButton("more")
         more_btn.setProperty("class", "TransportBtn")
-        more_btn.setFixedSize(44, 42)
+        more_btn.setFixedSize(44, 44)
         more_btn.setToolTip("Настройки видео, аудиодорожки и субтитры")
         more_btn.clicked.connect(lambda: self.show_video_context_menu(QCursor.pos()))
         header.addWidget(more_btn)
 
         exit_btn = PremiumIconButton("fullscreen-exit")
         exit_btn.setProperty("class", "TransportBtn")
-        exit_btn.setFixedSize(44, 42)
+        exit_btn.setFixedSize(44, 44)
         exit_btn.setToolTip("Выйти из полноэкранного режима (Esc)")
         exit_btn.clicked.connect(self.exit_fullscreen)
         header.addWidget(exit_btn)
