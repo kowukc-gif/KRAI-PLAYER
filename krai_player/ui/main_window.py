@@ -13,7 +13,7 @@ from ..core.database import MediaDatabase
 from ..core.metadata import extract_metadata, classify_file, LibraryScannerWorker
 from ..core.engine import KraiPlaybackEngine, EQ_PRESETS
 from .theme import BLACK_NEON_QSS, THEME_NAMES, get_theme_stylesheet, get_theme_palette, normalize_theme_name
-from .widgets import apply_neon_glow, format_ms, NeonVisualizerWidget, MediaPosterCard, NeonToast
+from .widgets import apply_neon_glow, format_ms, NeonVisualizerWidget, ImmersiveVisualizerWindow, MediaPosterCard, NeonToast
 
 
 class WinampMiniPlayer(QWidget):
@@ -438,14 +438,19 @@ class KraiMainWindow(QMainWindow):
         visualizer_row = QHBoxLayout()
         visualizer_row.addWidget(QLabel("Визуализация:"))
         self.visualizer_mode_combo = QComboBox()
-        self.visualizer_mode_combo.addItem("Spectrum", "bars")
-        self.visualizer_mode_combo.addItem("Mirror", "mirror")
-        self.visualizer_mode_combo.addItem("Waveform", "wave")
-        saved_visualizer = self.db.get_setting("visualizer_mode", "bars")
+        self.visualizer_mode_combo.addItem("Spectrum", "spectrum")
+        self.visualizer_mode_combo.addItem("Bass Pulse", "bass")
+        self.visualizer_mode_combo.addItem("Liquid Waves", "liquid")
+        saved_visualizer = self.db.get_setting("visualizer_mode", "spectrum")
         mode_index = self.visualizer_mode_combo.findData(saved_visualizer)
         self.visualizer_mode_combo.setCurrentIndex(mode_index if mode_index >= 0 else 0)
         self.visualizer_mode_combo.currentIndexChanged.connect(self.on_visualizer_mode_changed)
         visualizer_row.addWidget(self.visualizer_mode_combo)
+        immersive_btn = QPushButton("⛶ IMMERSIVE")
+        immersive_btn.setProperty("class", "NeonPrimary")
+        immersive_btn.setToolTip("Открыть полноэкранную музыкальную визуализацию")
+        immersive_btn.clicked.connect(self.open_immersive_visualizer)
+        visualizer_row.addWidget(immersive_btn)
         visualizer_row.addStretch()
         ll.addLayout(visualizer_row)
         self.visualizer = NeonVisualizerWidget()
@@ -865,10 +870,32 @@ class KraiMainWindow(QMainWindow):
         self._mini_player.raise_()
         self.hide()
 
+    def open_immersive_visualizer(self):
+        existing = getattr(self, "_immersive_visualizer", None)
+        if existing is not None:
+            existing.close()
+        accent = get_theme_palette(self.db.get_setting("theme", "silver_glass"))["accent"]
+        mode = self.visualizer_mode_combo.currentData() or "spectrum"
+        window = ImmersiveVisualizerWindow(accent, mode, self)
+        self._immersive_visualizer = window
+        self.engine.spectrum_updated.connect(window.update_bars)
+        window.destroyed.connect(lambda: self._disconnect_immersive_visualizer(window))
+        window.showFullScreen()
+        window.setFocus()
+
+    def _disconnect_immersive_visualizer(self, window):
+        try:
+            self.engine.spectrum_updated.disconnect(window.update_bars)
+        except (RuntimeError, TypeError):
+            pass
+        self._immersive_visualizer = None
+
     def on_visualizer_mode_changed(self, _index: int = -1):
-        mode = self.visualizer_mode_combo.currentData() or "bars"
+        mode = self.visualizer_mode_combo.currentData() or "spectrum"
         self.visualizer.set_mode(mode)
         self.db.set_setting("visualizer_mode", mode)
+        if getattr(self, "_immersive_visualizer", None):
+            self._immersive_visualizer.set_mode(mode)
 
     def show_music_queue_menu(self, position):
         item = self.music_list.itemAt(position)
