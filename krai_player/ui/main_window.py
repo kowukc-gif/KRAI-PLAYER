@@ -3,6 +3,7 @@ import json
 import random
 import ctypes
 import sys
+import time
 from PySide6.QtCore import Qt, QTimer, QAbstractNativeEventFilter
 from PySide6.QtGui import QCursor
 from PySide6.QtGui import QIcon, QPixmap, QKeySequence, QShortcut, QDragEnterEvent, QDropEvent
@@ -172,6 +173,7 @@ class FullscreenVideoSurface(QWidget):
 
 class _WindowsVideoInputFilter(QAbstractNativeEventFilter):
     WM_LBUTTONDBLCLK = 0x0203
+    WM_LBUTTONUP = 0x0202
     WM_RBUTTONUP = 0x0205
 
     class _Message(ctypes.Structure):
@@ -181,6 +183,8 @@ class _WindowsVideoInputFilter(QAbstractNativeEventFilter):
         super().__init__()
         self.owner = owner
         self._user32 = ctypes.windll.user32 if sys.platform.startswith("win") else None
+        self._last_left_up = None
+        self._ignore_next_left_up = False
 
     def _belongs_to_video(self, hwnd):
         if not self._user32 or not hwnd:
@@ -210,8 +214,31 @@ class _WindowsVideoInputFilter(QAbstractNativeEventFilter):
             if not self._belongs_to_video(msg.hwnd):
                 return False, 0
             if msg.message == self.WM_LBUTTONDBLCLK:
+                self._last_left_up = None
+                self._ignore_next_left_up = True
                 QTimer.singleShot(0, self.owner.toggle_fullscreen)
                 return True, 0
+            if msg.message == self.WM_LBUTTONUP:
+                if self._ignore_next_left_up:
+                    self._ignore_next_left_up = False
+                    self._last_left_up = None
+                    return False, 0
+                now = time.monotonic()
+                point = (int(msg.pt[0]), int(msg.pt[1]))
+                previous = self._last_left_up
+                if previous is not None:
+                    elapsed_ms = (now - previous[0]) * 1000.0
+                    dx = abs(point[0] - previous[1][0])
+                    dy = abs(point[1] - previous[1][1])
+                    max_dx = max(1, int(self._user32.GetSystemMetrics(36)))
+                    max_dy = max(1, int(self._user32.GetSystemMetrics(37)))
+                    if (elapsed_ms <= int(self._user32.GetDoubleClickTime())
+                            and dx <= max_dx and dy <= max_dy):
+                        self._last_left_up = None
+                        QTimer.singleShot(0, self.owner.toggle_fullscreen)
+                        return True, 0
+                self._last_left_up = (now, point)
+                return False, 0
             if msg.message == self.WM_RBUTTONUP:
                 QTimer.singleShot(0, lambda: self.owner.show_video_context_menu(QCursor.pos()))
                 return True, 0
@@ -406,7 +433,11 @@ class KraiMainWindow(QMainWindow):
             self.toggle_fullscreen, self.show_video_context_menu
         )
         self.video_surface.setMinimumHeight(340)
-        self.video_surface.setStyleSheet("background-color: #05080D; border: 1px solid rgba(199,208,220,0.42); border-radius: 12px;")
+        self._video_surface_normal_style = "background-color: #05080D; border: 1px solid rgba(199,208,220,0.42); border-radius: 12px;"
+        self.video_surface.setStyleSheet(self._video_surface_normal_style)
+        self._video_page_layout = lay
+        self._video_page_margins = lay.contentsMargins()
+        self._video_page_spacing = lay.spacing()
         lay.addWidget(self.video_surface, 3)
 
         tools = QFrame()
@@ -451,6 +482,7 @@ class KraiMainWindow(QMainWindow):
         fs_btn.setProperty("class", "NeonPrimary")
         fs_btn.clicked.connect(self.toggle_fullscreen)
         tl.addWidget(fs_btn)
+        self._video_tools_panel = tools
         lay.addWidget(tools)
 
         picture = QFrame()
@@ -499,6 +531,7 @@ class KraiMainWindow(QMainWindow):
         self.zoom_combo.currentIndexChanged.connect(lambda: self.engine.set_video_scale(float(self.zoom_combo.currentData() or 0.0)))
         picture_row.addWidget(self.zoom_combo)
         picture_row.addStretch()
+        self._video_picture_panel = picture
         lay.addWidget(picture)
 
         adjustments = QFrame()
@@ -519,6 +552,7 @@ class KraiMainWindow(QMainWindow):
         reset_picture_btn.setProperty("class", "NeonSecondary")
         reset_picture_btn.clicked.connect(self.reset_video_picture)
         adj_row.addWidget(reset_picture_btn)
+        self._video_adjustments_panel = adjustments
         lay.addWidget(adjustments)
 
         self.video_scroll = QScrollArea()
@@ -1414,47 +1448,62 @@ class KraiMainWindow(QMainWindow):
             self.toggle_fullscreen()
 
     def toggle_fullscreen(self):
+        """Expand the existing LibVLC video HWND; never rebind it to a new window."""
         if self._is_fullscreen:
             self.exit_fullscreen()
             return
         if not self.engine.current_path or not self.engine.player:
             return
-        self._fullscreen_video_window = FullscreenVideoSurface(
-            self.exit_fullscreen, self.show_video_context_menu, self.toggle_fullscreen
-        )
-        self._fullscreen_video_window.showFullScreen()
-        self._fullscreen_video_window.winId()
-        self._is_fullscreen = True
-        self.hide()
-        self._fullscreen_video_window.raise_()
-        self._fullscreen_video_window.activateWindow()
-        self._fullscreen_video_window.setFocus()
-        QTimer.singleShot(120, self._attach_fullscreen_video_output)
 
-    def _attach_fullscreen_video_output(self):
-        window = getattr(self, "_fullscreen_video_window", None)
-        if not self._is_fullscreen or window is None:
-            return
-        try:
-            self.engine.set_video_output(int(window.winId()))
-        except RuntimeError as exc:
-            NeonToast(self, f"Не удалось открыть полноэкранное видео: {exc}", is_error=True)
-            self.exit_fullscreen()
+        self.switch_page("video")
+        self._fullscreen_was_maximized = self.isMaximized()
+        self._fullscreen_widgets = [
+            self.sidebar,
+            self.page_header_lbl,
+            self.search_input,
+            self.sort_combo,
+            self.chk_favorites_only,
+            self.transport_bar,
+            self._video_tools_panel,
+            self._video_picture_panel,
+            self._video_adjustments_panel,
+            self.video_scroll,
+        ]
+        for widget in self._fullscreen_widgets:
+            widget.hide()
+
+        self._is_fullscreen = True
+        self._video_page_layout.setContentsMargins(0, 0, 0, 0)
+        self._video_page_layout.setSpacing(0)
+        self.video_surface.setMinimumSize(0, 0)
+        self.video_surface.setStyleSheet("background: #000000; border: none; border-radius: 0;")
+        self.showFullScreen()
+        self.video_surface.setFocus(Qt.OtherFocusReason)
+        self.raise_()
+        self.activateWindow()
 
     def exit_fullscreen(self):
         if not self._is_fullscreen:
             return
-        window = getattr(self, "_fullscreen_video_window", None)
         self._is_fullscreen = False
-        if window is not None:
-            window.close()
-            window.deleteLater()
-            self._fullscreen_video_window = None
-        self.showNormal()
+
+        self.video_surface.setMinimumHeight(340)
+        self.video_surface.setStyleSheet(self._video_surface_normal_style)
+        self._video_page_layout.setContentsMargins(self._video_page_margins)
+        self._video_page_layout.setSpacing(self._video_page_spacing)
+
+        for widget in getattr(self, "_fullscreen_widgets", []):
+            widget.show()
+        self._fullscreen_widgets = []
+
+        if getattr(self, "_fullscreen_was_maximized", False):
+            self.showMaximized()
+        else:
+            self.showNormal()
+        self.switch_page("video")
         self.raise_()
         self.activateWindow()
-        self.switch_page("video")
-        QTimer.singleShot(100, lambda: self.engine.set_video_output(int(self.video_surface.winId())))
+        self.video_surface.setFocus(Qt.OtherFocusReason)
 
     def _get_custom_eq_presets(self):
         try:
