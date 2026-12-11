@@ -84,6 +84,8 @@ class KraiPlaybackEngine(QObject):
         self._crossfade_resume_ms = 0
         self._crossfade_duration_ms = 0
         self._crossfade_elapsed_ms = 0
+        self._crossfade_wait_elapsed_ms = 0
+        self._crossfade_started_playing = False
         self._crossfade_timer = QTimer(self)
         self._crossfade_timer.setInterval(40)
         self._crossfade_timer.timeout.connect(self._tick_crossfade)
@@ -147,6 +149,8 @@ class KraiPlaybackEngine(QObject):
         self._crossfade_resume_ms = 0
         self._crossfade_duration_ms = 0
         self._crossfade_elapsed_ms = 0
+        self._crossfade_wait_elapsed_ms = 0
+        self._crossfade_started_playing = False
         if incoming is not None:
             try:
                 incoming.stop()
@@ -216,6 +220,8 @@ class KraiPlaybackEngine(QObject):
         self._crossfade_resume_ms = max(0, int(resume_ms))
         self._crossfade_duration_ms = max(600, int(duration_ms))
         self._crossfade_elapsed_ms = 0
+        self._crossfade_wait_elapsed_ms = 0
+        self._crossfade_started_playing = False
         self._crossfade_timer.start()
         return True
 
@@ -235,15 +241,56 @@ class KraiPlaybackEngine(QObject):
             return
         try:
             incoming_state = incoming.get_state()
+            failed_path = self._crossfade_target_path
+
             if incoming_state == self.vlc.State.Error:
-                failed_path = self._crossfade_target_path
                 self._cancel_crossfade()
                 self.error_occurred.emit(
                     f"Не удалось воспроизвести следующий трек: {os.path.basename(failed_path)}"
                 )
                 return
-            if incoming_state != self.vlc.State.Playing:
+
+            if incoming_state == self.vlc.State.Ended:
+                self._cancel_crossfade()
+                self.error_occurred.emit(
+                    f"Следующий трек завершился до окончания плавного перехода: "
+                    f"{os.path.basename(failed_path)}"
+                )
                 return
+
+            if incoming_state != self.vlc.State.Playing:
+                # A user pause must freeze the fade; startup/buffering gets a
+                # finite timeout so the outgoing track cannot be left hanging.
+                if self._last_state != "paused":
+                    self._crossfade_wait_elapsed_ms += self._crossfade_timer.interval()
+                    if self._crossfade_wait_elapsed_ms >= 15000:
+                        self._cancel_crossfade()
+                        self.error_occurred.emit(
+                            f"Следующий трек не начал воспроизведение за 15 секунд: "
+                            f"{os.path.basename(failed_path)}"
+                        )
+                return
+
+            if not self._crossfade_started_playing:
+                self._crossfade_started_playing = True
+                self._crossfade_wait_elapsed_ms = 0
+                try:
+                    incoming.set_rate(self.player.get_rate())
+                except Exception:
+                    pass
+                try:
+                    incoming.audio_set_mute(self.is_muted())
+                except Exception:
+                    pass
+                try:
+                    incoming_duration = int(incoming.get_length())
+                    if incoming_duration > 0:
+                        self._crossfade_duration_ms = min(
+                            self._crossfade_duration_ms,
+                            max(600, incoming_duration),
+                        )
+                except Exception:
+                    pass
 
             self._crossfade_elapsed_ms += self._crossfade_timer.interval()
             progress = min(
@@ -267,6 +314,8 @@ class KraiPlaybackEngine(QObject):
             self._crossfade_resume_ms = 0
             self._crossfade_duration_ms = 0
             self._crossfade_elapsed_ms = 0
+            self._crossfade_wait_elapsed_ms = 0
+            self._crossfade_started_playing = False
             self.player.audio_set_volume(self._volume)
             if outgoing is not None:
                 try:
