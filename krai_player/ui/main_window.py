@@ -15,6 +15,22 @@ from .theme import BLACK_NEON_QSS
 from .widgets import apply_neon_glow, format_ms, NeonVisualizerWidget, MediaPosterCard, NeonToast
 
 
+class VideoSurface(QWidget):
+    """Native video widget that toggles fullscreen on a double-click."""
+
+    def __init__(self, double_click_callback, parent=None):
+        super().__init__(parent)
+        self._double_click_callback = double_click_callback
+        self.setAttribute(Qt.WA_NativeWindow, True)
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self._double_click_callback()
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
+
+
 class KraiMainWindow(QMainWindow):
     def __init__(self, logo_path: str, initial_files: list[str] | None = None):
         super().__init__()
@@ -175,7 +191,7 @@ class KraiMainWindow(QMainWindow):
     def _build_video_page(self) -> QWidget:
         page = QWidget()
         lay = QVBoxLayout(page)
-        self.video_surface = QWidget()
+        self.video_surface = VideoSurface(self.toggle_fullscreen)
         self.video_surface.setMinimumHeight(340)
         self.video_surface.setStyleSheet("background-color: #000000; border: 1px solid rgba(168,85,247,0.4); border-radius: 12px;")
         self.video_surface.setAttribute(Qt.WA_NativeWindow, True)
@@ -653,8 +669,7 @@ class KraiMainWindow(QMainWindow):
         self._fullscreen_window.setStyleSheet("background-color: #000000;")
         layout = QVBoxLayout(self._fullscreen_window)
         layout.setContentsMargins(0, 0, 0, 0)
-        self._fullscreen_video_surface = QWidget(self._fullscreen_window)
-        self._fullscreen_video_surface.setAttribute(Qt.WA_NativeWindow, True)
+        self._fullscreen_video_surface = VideoSurface(self.exit_fullscreen, self._fullscreen_window)
         self._fullscreen_video_surface.setStyleSheet("background-color: #000000;")
         layout.addWidget(self._fullscreen_video_surface)
         self._fullscreen_window.setFocusPolicy(Qt.StrongFocus)
