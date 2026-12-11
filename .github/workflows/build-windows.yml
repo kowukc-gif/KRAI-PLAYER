@@ -4,7 +4,7 @@ name: Build KRAI PLAYER for Windows 11
 on:
   workflow_dispatch:
   push:
-    branches: [ "main", "master", "feature/player-ui-upgrade" ]
+    branches: [ "main", "master", "feature/player-ui-upgrade", "feature/visualizer-playlist-upgrade" ]
 
 permissions:
   contents: read
