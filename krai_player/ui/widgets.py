@@ -68,9 +68,8 @@ class NeonVisualizerWidget(QWidget):
         n=len(self.bars); gap=max(3.0,w/190.0)
         bar_w=max(2.0,(w-gap*(n+1))/n); baseline=h-12
         for i,value in enumerate(self.bars):
-            # Animated preview motion; not an audio-spectrum measurement.
-            motion = 0.72 + 0.28 * (0.5 + 0.5 * math.sin(self._phase * 1.7 + i * 0.47))
-            bh=max(4.0,value*motion*h*0.82); x=gap+i*(bar_w+gap)
+            # Bar height is driven only by the captured audio spectrum.
+            bh=max(1.0,value*h*0.82); x=gap+i*(bar_w+gap)
             rect=QRectF(x,baseline-bh,bar_w,bh)
             grad=QLinearGradient(x,baseline,x+bar_w,baseline-bh)
             grad.setColorAt(0.0,accent.darker(205))
@@ -85,17 +84,15 @@ class NeonVisualizerWidget(QWidget):
     def _paint_bass(self,painter,w,h,accent):
         bass=sum(self.bars[:7])/max(1,min(7,len(self.bars)))
         center=QPointF(w/2,h/2)
-        beat = 0.5 + 0.5 * math.sin(self._phase * 2.2)
-        pulse=0.22+bass*0.58+beat*0.20
+        pulse=0.18+bass*0.82
         radius_max=min(w,h)*0.47
         for ring in range(5,0,-1):
-            ripple = 0.90 + 0.10 * math.sin(self._phase * 1.5 - ring * 0.72)
-            radius=radius_max*(ring/5.0)*pulse*ripple
-            color=QColor(accent); color.setAlpha(int(18+(6-ring)*7+12*beat))
+            radius=radius_max*(ring/5.0)*pulse
+            color=QColor(accent); color.setAlpha(int(18+(6-ring)*7+int(bass*20)))
             painter.setBrush(Qt.NoBrush)
             painter.setPen(QPen(color,1.2+(6-ring)*0.45))
             painter.drawEllipse(center,radius,radius*0.48)
-        core=max(12.0,radius_max*0.16*pulse*(0.94+0.06*beat))
+        core=max(8.0,radius_max*0.16*pulse)
         glow=QRadialGradient(center,core*3.2)
         glow.setColorAt(0.0,QColor(255,255,255,215))
         glow.setColorAt(0.22,QColor(accent.red(),accent.green(),accent.blue(),155))
@@ -112,8 +109,8 @@ class NeonVisualizerWidget(QWidget):
             for i in range(97):
                 x=w*i/96.0; idx=min(n-1,int(i*n/96.0)); energy=self.bars[idx]
                 y=h*(0.34+layer*0.115)
-                y+=math.sin(i*0.105+self._phase*(0.72+layer*0.12))*(8+energy*18)
-                y+=math.sin(i*0.043-self._phase*0.62+layer)*(5+energy*13)
+                y+=(energy-0.18)*(h*0.30)*(1.0-layer*0.13)
+                y+=math.sin(i*0.105+layer*0.8)*(3+energy*5)
                 points.append(QPointF(x,y))
             path.moveTo(points[0])
             for point in points[1:]:path.lineTo(point)
@@ -125,7 +122,7 @@ class NeonVisualizerWidget(QWidget):
             painter.drawPath(path)
 
     def advance_animation(self):
-        self._phase+=0.075
+        # Compatibility hook: no synthetic movement is added to real audio data.
         self.update()
 
 
@@ -153,8 +150,6 @@ class ImmersiveVisualizerWindow(QWidget):
         self.visualizer=NeonVisualizerWidget()
         self.visualizer.set_accent_color(accent_color)
         self.visualizer.set_mode(mode)
-        self._timer=QTimer(self); self._timer.setInterval(33)
-        self._timer.timeout.connect(self.visualizer.advance_animation); self._timer.start()
         root=QVBoxLayout(self); root.setContentsMargins(34,24,34,28); root.setSpacing(18)
         top=QHBoxLayout()
         brand=QLabel("KRAI  /  IMMERSIVE")
@@ -200,7 +195,6 @@ class ImmersiveVisualizerWindow(QWidget):
         super().keyPressEvent(event)
 
     def closeEvent(self,event):
-        self._timer.stop()
         self.closed.emit(self)
         super().closeEvent(event)
 
@@ -215,17 +209,8 @@ class MediaPosterCard(QFrame):
         super().__init__(parent)
         self.item = item
         self.setFixedSize(215, 295)
-        self.setStyleSheet("""
-            QFrame {
-                background: qlineargradient(x1:0,y1:0,x2:1,y2:1,
-                    stop:0 rgba(111,125,143,248), stop:0.08 rgba(55,67,82,250), stop:0.52 rgba(27,36,48,252), stop:1 rgba(12,18,27,255));
-                border: 1px solid rgba(221,232,245,0.34);
-                border-top: 1px solid rgba(255,255,255,0.48);
-                border-bottom: 1px solid rgba(0,0,0,0.72);
-                border-radius: 18px;
-            }
-            QFrame:hover { border: 1px solid rgba(235,243,252,0.82); }
-        """)
+        # Reuse the shared application glass tokens instead of a legacy card skin.
+        self.setProperty("class", "GlassPanel")
         layout = QVBoxLayout(self)
         layout.setContentsMargins(10, 10, 10, 10)
         layout.setSpacing(6)
