@@ -197,20 +197,33 @@ class _WindowsVideoInputFilter(QAbstractNativeEventFilter):
         self._user32 = ctypes.windll.user32 if sys.platform.startswith("win") else None
 
     def _belongs_to_video(self, hwnd):
-        if not self._user32 or not hwnd:
+        if not self._user32:
             return False
         widgets = [getattr(self.owner, "video_surface", None)]
         if getattr(self.owner, "_is_fullscreen", False):
             widgets.append(getattr(self.owner, "_fullscreen_video_window", None))
+
+        # LibVLC may receive mouse input in a native child HWND that is not
+        # reported by Qt as a child of the QWidget's HWND. In that case use
+        # the global pointer position and the visible video widget geometry.
+        cursor_pos = QCursor.pos()
         for widget in widgets:
             if widget is None:
                 continue
             try:
-                host = int(widget.winId())
-                child = int(hwnd)
-                if child == host or self._user32.IsChild(ctypes.c_void_p(host), ctypes.c_void_p(child)):
+                if not widget.isVisible():
+                    continue
+                local_pos = widget.mapFromGlobal(cursor_pos)
+                if widget.rect().contains(local_pos):
                     return True
-            except (RuntimeError, TypeError, ValueError):
+                if hwnd:
+                    host = int(widget.winId())
+                    child = int(hwnd)
+                    if child == host or self._user32.IsChild(
+                        ctypes.c_void_p(host), ctypes.c_void_p(child)
+                    ):
+                        return True
+            except (RuntimeError, TypeError, ValueError, OSError):
                 continue
         return False
 
