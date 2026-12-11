@@ -928,7 +928,7 @@ class KraiMainWindow(QMainWindow):
             if key in {
                 "seek_forward_60", "seek_back_60", "frame_step", "snapshot",
                 "subtitle_delay_back", "subtitle_delay_forward",
-                "audio_delay_back", "audio_delay_forward", "exit_fullscreen"
+                "audio_delay_back", "audio_delay_forward"
             }:
                 shortcut.setContext(Qt.ApplicationShortcut)
 
