@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
 from ..core.database import MediaDatabase
 from ..core.metadata import extract_metadata, classify_file, LibraryScannerWorker
 from ..core.engine import KraiPlaybackEngine, EQ_PRESETS
-from .theme import BLACK_NEON_QSS
+from .theme import BLACK_NEON_QSS, THEME_NAMES, get_theme_stylesheet
 from .widgets import apply_neon_glow, format_ms, NeonVisualizerWidget, MediaPosterCard, NeonToast
 
 
@@ -22,7 +22,11 @@ class FullscreenVideoSurface(QWidget):
         self._on_exit = on_exit
         self.setObjectName("FullscreenVideoSurface")
         self.setAttribute(Qt.WA_NativeWindow, True)
+        self.setFocusPolicy(Qt.StrongFocus)
         self.setStyleSheet("QWidget#FullscreenVideoSurface { background: #000000; border: none; }")
+        self._escape_shortcut = QShortcut(QKeySequence(Qt.Key_Escape), self)
+        self._escape_shortcut.setContext(Qt.WindowShortcut)
+        self._escape_shortcut.activated.connect(self._on_exit)
 
     def mouseDoubleClickEvent(self, event):
         self._on_exit()
@@ -56,7 +60,8 @@ class KraiMainWindow(QMainWindow):
         if os.path.exists(logo_path):
             self.setWindowIcon(QIcon(logo_path))
         self.setAcceptDrops(True)
-        self.setStyleSheet(BLACK_NEON_QSS)
+        saved_theme = self.db.get_setting("theme", "black_neon")
+        self.setStyleSheet(get_theme_stylesheet(saved_theme))
 
         self._build_ui()
         self._connect_signals()
@@ -379,6 +384,19 @@ class KraiMainWindow(QMainWindow):
         self.chk_autoscan.toggled.connect(lambda v: self.db.set_setting("auto_scan_on_start", "1" if v else "0"))
         pl.addWidget(self.chk_autoscan)
 
+        theme_row = QHBoxLayout()
+        theme_row.addWidget(QLabel("Оформление:"))
+        self.theme_combo = QComboBox()
+        for theme_name, theme_label in THEME_NAMES.items():
+            self.theme_combo.addItem(theme_label, theme_name)
+        current_theme = self.db.get_setting("theme", "black_neon")
+        theme_index = self.theme_combo.findData(current_theme)
+        self.theme_combo.setCurrentIndex(theme_index if theme_index >= 0 else 0)
+        self.theme_combo.currentIndexChanged.connect(self.on_theme_changed)
+        theme_row.addWidget(self.theme_combo)
+        theme_row.addStretch()
+        pl.addLayout(theme_row)
+
         sc_row = QHBoxLayout()
         sc_row.addWidget(QLabel("Масштабирование интерфейса:"))
         self.scale_combo = QComboBox()
@@ -504,6 +522,13 @@ class KraiMainWindow(QMainWindow):
             self.eq_sliders[i].setValue(int(b * 10))
             self.eq_sliders[i].blockSignals(False)
         self.engine.set_equalizer(preamp, bands)
+
+    def on_theme_changed(self, _index: int = -1):
+        theme_name = self.theme_combo.currentData()
+        if theme_name not in THEME_NAMES:
+            theme_name = "black_neon"
+        self.setStyleSheet(get_theme_stylesheet(theme_name))
+        self.db.set_setting("theme", theme_name)
 
     def switch_page(self, key: str):
         mapping = {"home": 0, "video": 1, "music": 2, "playlists": 3, "library": 4, "settings": 5}
