@@ -2216,6 +2216,15 @@ class KraiMainWindow(QMainWindow):
                 or needle in str(track.get("file_path", "")).casefold()
             ]
         # Keep tracks grouped by the source folder they were imported from.
+        # Refresh provenance on cached playlist entries after a background folder scan.
+        for track in source_tracks:
+            if not track.get("_music_group_path") and not track.get("source_folder"):
+                file_path = track.get("file_path", "")
+                if file_path:
+                    library_item = self.db.get_media_by_path(file_path)
+                    if library_item and library_item.get("source_folder"):
+                        track["source_folder"] = library_item["source_folder"]
+
         # Tracks without folder provenance remain in their original ungrouped section.
         grouped_tracks = {}
         for track in source_tracks:
