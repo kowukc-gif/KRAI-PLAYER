@@ -543,7 +543,10 @@ class KraiMainWindow(QMainWindow):
         super().__init__()
         self.logo_path = logo_path
         self.db = MediaDatabase()
-        self.engine = KraiPlaybackEngine(self)
+        self.engine = KraiPlaybackEngine(
+            self,
+            hardware_decoding=self.db.get_setting("hardware_video_decode", "0") == "1",
+        )
         self.scanner: LibraryScannerWorker | None = None
         self.play_queue: list[dict] = []
         self._music_playlist_items: list[dict] | None = None
@@ -1071,6 +1074,20 @@ class KraiMainWindow(QMainWindow):
         self.chk_autoscan.setChecked(self.db.get_setting("auto_scan_on_start", "1") == "1")
         self.chk_autoscan.toggled.connect(lambda v: self.db.set_setting("auto_scan_on_start", "1" if v else "0"))
         pl.addWidget(self.chk_autoscan)
+
+        self.chk_hw_video_decode = QCheckBox(
+            "Аппаратное декодирование видео через GPU (после перезапуска)"
+        )
+        self.chk_hw_video_decode.setChecked(
+            self.db.get_setting("hardware_video_decode", "0") == "1"
+        )
+        self.chk_hw_video_decode.setToolTip(
+            "По умолчанию выключено для повышения стабильности перемотки. "
+            "Включите, если хотите использовать декодирование видеокартой; "
+            "изменение применяется после перезапуска KRAI PLAYER."
+        )
+        self.chk_hw_video_decode.toggled.connect(self.on_hardware_video_decode_changed)
+        pl.addWidget(self.chk_hw_video_decode)
 
         crossfade_enabled = self.db.get_setting("crossfade_enabled", "0") == "1"
         crossfade_row = QHBoxLayout()
@@ -1654,6 +1671,9 @@ class KraiMainWindow(QMainWindow):
         self.db.set_setting("crossfade_enabled", "1" if enabled else "0")
         self.crossfade_duration_slider.setEnabled(bool(enabled))
         self.crossfade_icon_btn.setChecked(bool(enabled))
+
+    def on_hardware_video_decode_changed(self, enabled: bool):
+        self.db.set_setting("hardware_video_decode", "1" if enabled else "0")
 
     def on_crossfade_duration_changed(self, seconds: int):
         seconds = max(1, min(12, int(seconds)))

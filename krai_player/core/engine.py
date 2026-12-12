@@ -60,8 +60,9 @@ class KraiPlaybackEngine(QObject):
     error_occurred = Signal(str)
     spectrum_updated = Signal(list)      # 32 visualizer bars [0.0..1.0]
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, hardware_decoding: bool = False):
         super().__init__(parent)
+        self.hardware_decoding = bool(hardware_decoding)
         self.vlc_dir = setup_vlc_environment()
         self.vlc = None
         self.instance = None
@@ -104,7 +105,7 @@ class KraiPlaybackEngine(QObject):
             args = [
                 "--no-video-title-show",
                 "--quiet",
-                "--avcodec-hw=any",
+                "--avcodec-hw=any" if self.hardware_decoding else "--avcodec-hw=none",
                 "--sub-autodetect-file",
                 "--sub-autodetect-fuzzy=3",
                 "--freetype-rel-fontsize=18",
@@ -488,21 +489,50 @@ class KraiPlaybackEngine(QObject):
             self.state_changed.emit("stopped")
             self.position_changed.emit(0, 0)
 
+    def can_seek(self) -> bool:
+        """Return whether the current VLC media is ready and supports seeking."""
+        if self.player is None or self.vlc is None:
+            return False
+        try:
+            state = self.player.get_state()
+            if state not in (self.vlc.State.Playing, self.vlc.State.Paused):
+                return False
+            return bool(self.player.is_seekable()) and int(self.player.get_length()) > 0
+        except Exception:
+            return False
+
     def seek_ms(self, target_ms: int):
-        self._cancel_crossfade()
-        if not self.player:
-            return
-        dur = self.player.get_length()
-        if dur > 0:
-            clamped = max(0, min(int(target_ms), dur))
+        if self.player is None or self.vlc is None:
+            return False
+        if self.crossfade_active:
+            self._cancel_crossfade()
+        try:
+            state = self.player.get_state()
+            if state not in (self.vlc.State.Playing, self.vlc.State.Paused):
+                return False
+            if not self.player.is_seekable():
+                return False
+            dur = int(self.player.get_length())
+            if dur <= 0:
+                return False
+            # Keep the target inside the valid media timeline. Seeking exactly
+            # to duration can race the Ended transition in some VLC builds.
+            clamped = max(0, min(int(target_ms), max(0, dur - 1)))
             self.player.set_time(clamped)
             self.position_changed.emit(clamped, dur)
+            return True
+        except Exception as exc:
+            self.error_occurred.emit(f"Не удалось выполнить перемотку: {exc}")
+            return False
 
     def seek_relative_ms(self, delta_ms: int):
-        if not self.player:
-            return
-        cur = max(0, self.player.get_time())
-        self.seek_ms(cur + delta_ms)
+        if self.player is None or self.vlc is None:
+            return False
+        try:
+            cur = max(0, int(self.player.get_time()))
+        except Exception:
+            return False
+        return self.seek_ms(cur + int(delta_ms))
 
     def _start_audio_spectrum(self):
         if self._spectrum_worker is not None and self._spectrum_worker.isRunning():
