@@ -964,7 +964,7 @@ class KraiMainWindow(QMainWindow):
         self._visualizer_host = left
         self._visualizer_layout = ll
         self.visualizer = NeonVisualizerWidget()
-        self.visualizer.set_style(self.db.get_setting("visualizer_style", "pulse"))
+        self.visualizer.set_style(self.db.get_setting("visualizer_style", "metal"))
         self.visualizer.set_fullscreen_callback(self.toggle_visualizer_fullscreen)
 
         style_row = QHBoxLayout()
@@ -1397,19 +1397,15 @@ class KraiMainWindow(QMainWindow):
             QMenu::item:checked { color: #FFFFFF; background: rgba(183,202,218,.20); }
         """)
         actions = {}
-        menu.addSection("ФИРМЕННЫЕ KRAI")
         choices = (
-            ("pulse", "✦  KRAI Bass Pulse"),
-            ("circular", "◉  KRAI Circular"),
-            ("metal", "▥  KRAI Premium Spectrum"),
-            ("waves", "≈  KRAI Liquid Waves"),
-        )
-        menu.addSection("ДРУГИЕ ЭФФЕКТЫ")
-        choices += (
+            ("metal", "✦  Premium Spectrum"),
             ("neon", "〰  Neon Wave"),
             ("classic", "▥  Classic Equalizer"),
             ("glass", "▤  Glass Spectrum"),
+            ("waves", "≈  Liquid Waves"),
+            ("circular", "◉  Circular"),
             ("particles", "✧  Particles"),
+            ("pulse", "●  Bass Pulse"),
             ("minimal", "／  Minimal"),
         )
         for style_name, label in choices:
