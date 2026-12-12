@@ -99,7 +99,7 @@ class MediaDatabase:
             for folder in self.get_watched_folders()
         ]
         for folder in sorted(watched_folders, key=len, reverse=True):
-            prefix = folder + os.sep
+            prefix = os.path.join(folder, "")
             cur.execute(
                 """
                 UPDATE media_items
