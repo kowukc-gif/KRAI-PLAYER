@@ -2190,7 +2190,9 @@ class KraiMainWindow(QMainWindow):
 
     def _save_music_source_groups(self):
         """Persist the source folder associated with each imported playlist track."""
-        groups = {}
+        # Keep mappings for tracks that are currently loaded from the library
+        # but have not yet been rendered into the in-memory playlist.
+        groups = dict(self._music_source_groups)
         for track in self._music_playlist_items or []:
             file_path = track.get("file_path") or ""
             group_path = track.get("_music_group_path") or ""
