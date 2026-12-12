@@ -3377,7 +3377,7 @@ class KraiMainWindow(QMainWindow):
                 meta = extract_metadata(path, source_folder=folder)
                 self.db.upsert_media(meta)
                 item = self.db.get_media_by_path(path) or meta
-            elif not item.get("source_folder"):
+            elif item.get("source_folder") != os.path.normpath(folder):
                 self.db.conn.execute(
                     "UPDATE media_items SET source_folder = ? WHERE file_path = ?",
                     (os.path.normpath(folder), os.path.normpath(path)),
