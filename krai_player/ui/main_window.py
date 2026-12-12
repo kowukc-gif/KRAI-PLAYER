@@ -2647,10 +2647,17 @@ class KraiMainWindow(QMainWindow):
         self.queue_index = (self.queue_index - 1) % len(self.play_queue)
         self.play_media_item(self.play_queue[self.queue_index], queue=self.play_queue, prompt_resume=False)
 
-    def _handle_track_finished(self):
+    def _handle_track_finished(self, event_path: str | None = None):
         """Advance once for a natural end, regardless of which VLC end signal arrived."""
         if self.engine.crossfade_active or not self.engine.current_path:
             return
+        # The LibVLC callback may be queued to the GUI thread. Ignore stale end
+        # events belonging to the previous file if a new item has since started.
+        if event_path:
+            event_key = os.path.normcase(os.path.abspath(event_path))
+            active_key = os.path.normcase(os.path.abspath(self.engine.current_path))
+            if event_key != active_key:
+                return
         ended_path = os.path.normcase(os.path.abspath(self.engine.current_path))
         if getattr(self, "_last_auto_advanced_path", None) == ended_path:
             return

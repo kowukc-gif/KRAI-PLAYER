@@ -55,7 +55,7 @@ EQ_PRESETS: dict[str, tuple[float, list[float]]] = {
 
 class KraiPlaybackEngine(QObject):
     state_changed = Signal(str)          # playing, paused, stopped, ended
-    media_ended = Signal()                # reliable LibVLC MediaPlayerEndReached event
+    media_ended = Signal(str)             # ended media path from LibVLC EndReached event
     position_changed = Signal(int, int)  # current_ms, duration_ms
     media_loaded = Signal(dict)          # metadata / track info
     tracks_updated = Signal(list, list)  # audio_tracks [(id, name)], sub_tracks [(id, name)]
@@ -152,7 +152,7 @@ class KraiPlaybackEngine(QObject):
     def _on_media_end_reached(self, _event):
         # LibVLC can invoke callbacks outside the Qt GUI thread. Emitting a Qt
         # signal marshals the slot safely to the receiver's thread.
-        self.media_ended.emit()
+        self.media_ended.emit(self.current_path or "")
 
     def set_video_output(self, win_id: int):
         self.video_widget_id = win_id
