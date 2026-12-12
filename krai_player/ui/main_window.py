@@ -2666,14 +2666,17 @@ class KraiMainWindow(QMainWindow):
             self._pending_folder_scans.append((list(folders), video_queue_folder))
             return
         self._active_video_queue_folder = video_queue_folder
-        self.scanner = LibraryScannerWorker(folders, self)
-        self.scanner.item_scanned.connect(self.db.upsert_media)
+        scan_cache = self.db.get_scan_cache()
+        self.scanner = LibraryScannerWorker(folders, self, known_cache=scan_cache)
+        self.scanner.batch_scanned.connect(self.db.upsert_media_batch)
         self.scanner.progress.connect(lambda pct, fn: self.scan_status_lbl.setText(f"Сканирование {pct}%: {fn}"))
         self.scanner.finished_scan.connect(self._on_folder_scan_finished)
         self.scanner.start()
 
     def _on_folder_scan_finished(self, count: int):
-        self.scan_status_lbl.setText(f"Готово: {count} файлов")
+        self.scan_status_lbl.setText(
+            f"Обновлено: {count} файлов" if count else "Медиатека актуальна"
+        )
         folder = self._active_video_queue_folder
         self._active_video_queue_folder = None
         if folder:
