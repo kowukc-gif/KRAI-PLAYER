@@ -3242,6 +3242,9 @@ class KraiMainWindow(QMainWindow):
             self.exit_visualizer_fullscreen()
             return
 
+        # Keep the main window (including the EQ panel) out of the
+        # compositor while the transparent visualizer is hosted fullscreen.
+        self._visualizer_was_maximized = self.isMaximized()
         self._visualizer_layout.removeWidget(self.visualizer)
         self._visualizer_fullscreen_window = FullscreenWindow(
             self.exit_visualizer_fullscreen, self.handle_media_key, show_now_playing=True
@@ -3268,6 +3271,7 @@ class KraiMainWindow(QMainWindow):
             activated=self.exit_visualizer_fullscreen,
         )
         self._visualizer_fullscreen = True
+        self.hide()
         self._visualizer_fullscreen_window.showFullScreen()
         self.visualizer.show()
         self._visualizer_fullscreen_window.set_now_playing(
@@ -3299,6 +3303,14 @@ class KraiMainWindow(QMainWindow):
         self._visualizer_fullscreen_escape = None
         self._visualizer_fullscreen_controls = None
         self._visualizer_fullscreen_style_selector = None
+        # Restore the player only after the fullscreen host has been closed.
+        if getattr(self, "_visualizer_was_maximized", False):
+            self.showMaximized()
+        else:
+            self.showNormal()
+        self.raise_()
+        self.activateWindow()
+        self._visualizer_was_maximized = False
 
     def on_eq_preset_changed(self, preset_name: str):
         if preset_name in EQ_PRESETS:
