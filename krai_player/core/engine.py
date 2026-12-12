@@ -59,6 +59,7 @@ class KraiPlaybackEngine(QObject):
     media_loaded = Signal(dict)          # metadata / track info
     tracks_updated = Signal(list, list)  # audio_tracks [(id, name)], sub_tracks [(id, name)]
     error_occurred = Signal(str)
+    crossfade_cancelled = Signal()
     spectrum_updated = Signal(list)      # 32 visualizer bars [0.0..1.0]
 
     def __init__(self, parent=None):
@@ -182,6 +183,8 @@ class KraiPlaybackEngine(QObject):
                 self.player.audio_set_volume(self._volume)
             except Exception:
                 pass
+        if incoming is not None:
+            self.crossfade_cancelled.emit()
 
     def _settle_crossfade_for_new_target(self):
         """Keep whichever stream is currently dominant before a manual skip."""
@@ -283,9 +286,11 @@ class KraiPlaybackEngine(QObject):
 
             try:
                 incoming.audio_set_mute(True)
-                volume_ready = (incoming.audio_set_volume(0) == 0) or volume_ready
+                # Re-check after play(): opening a new media can replace the
+                # audio output, so a pre-play success alone is not sufficient.
+                volume_ready = incoming.audio_set_volume(0) == 0
             except Exception:
-                pass
+                volume_ready = False
         except Exception as exc:
             if incoming is not None:
                 try:
@@ -696,7 +701,15 @@ class KraiPlaybackEngine(QObject):
             self._crossfade_player.audio_set_mute(bool(muted))
 
     def is_muted(self) -> bool:
-        return bool(self.player.audio_get_mute()) if self.player else False
+        if not self.player:
+            return False
+        try:
+            state = self.player.audio_get_mute()
+            # LibVLC returns -1 when mute state is unavailable; bool(-1)
+            # incorrectly reports that playback is muted.
+            return bool(state) if state in (0, 1, False, True) else False
+        except Exception:
+            return False
 
     def set_rate(self, rate: float):
         if self.player:

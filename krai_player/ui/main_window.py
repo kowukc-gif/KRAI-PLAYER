@@ -1710,6 +1710,7 @@ class KraiMainWindow(QMainWindow):
         self.engine.media_loaded.connect(self.on_engine_media_loaded)
         self.engine.tracks_updated.connect(self.on_tracks_updated)
         self.engine.error_occurred.connect(lambda msg: NeonToast(self, msg, is_error=True))
+        self.engine.crossfade_cancelled.connect(self.on_crossfade_cancelled)
         self.engine.spectrum_updated.connect(self.visualizer.update_bars)
 
     def _should_capture_video_space(self):
@@ -2448,6 +2449,9 @@ class KraiMainWindow(QMainWindow):
         if abs(cur_ms - self._last_saved_pos) >= 5000 and self.engine.current_path:
             self._last_saved_pos = cur_ms
             self.db.update_playback_progress(self.engine.current_path, cur_ms, dur_ms)
+
+    def on_crossfade_cancelled(self):
+        self._crossfade_starting = False
 
     def on_engine_media_loaded(self, info: dict):
         self.now_title_lbl.setText(info.get("title", "Без названия"))
