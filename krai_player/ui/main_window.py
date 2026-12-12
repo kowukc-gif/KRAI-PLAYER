@@ -1006,6 +1006,8 @@ class KraiMainWindow(QMainWindow):
         self.visualizer_mode_combo.addItem("Circular Orbit", "circular")
         self.visualizer_mode_combo.addItem("Bass Pulse", "bass")
         self.visualizer_mode_combo.addItem("Liquid Waves", "liquid")
+        self.visualizer_mode_combo.addItem("Fire Pulse · Огонь", "fire")
+        self.visualizer_mode_combo.addItem("Subwoofer · Динамик", "speaker")
         saved_visualizer = self.db.get_setting("visualizer_mode", "spectrum")
         mode_index = self.visualizer_mode_combo.findData(saved_visualizer)
         self.visualizer_mode_combo.setCurrentIndex(mode_index if mode_index >= 0 else 0)
