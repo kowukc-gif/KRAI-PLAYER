@@ -2191,6 +2191,13 @@ class KraiMainWindow(QMainWindow):
             get_style.restype = ctypes.c_long
             set_style.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_long]
             set_style.restype = ctypes.c_long
+            set_pos = user32.SetWindowPos
+            set_pos.argtypes = [
+                ctypes.c_void_p, ctypes.c_void_p,
+                ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                ctypes.c_uint,
+            ]
+            set_pos.restype = ctypes.c_bool
             # WS_CLIPCHILDREN prevents the page background from painting over
             # child HWNDs; WS_CLIPSIBLINGS clips the VLC surface against the
             # native control/list panels that share its parent.
@@ -2202,7 +2209,7 @@ class KraiMainWindow(QMainWindow):
                 style = int(get_style(hwnd, -16))  # GWL_STYLE
                 if not (style & flag):
                     set_style(hwnd, -16, style | flag)
-                user32.SetWindowPos(
+                set_pos(
                     hwnd, None, 0, 0, 0, 0,
                     0x0001 | 0x0002 | 0x0004 | 0x0020,  # FRAMECHANGED, no move/size/z-order/activate
                 )
