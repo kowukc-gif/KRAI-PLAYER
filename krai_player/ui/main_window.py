@@ -1184,7 +1184,7 @@ class KraiMainWindow(QMainWindow):
         self.music_list.setStyleSheet("""
             QListWidget#MusicPlaylist::item {
                 color: #D7DEE8;
-                background: transparent;
+                /* Keep the item palette background visible for the playing-row marker. */
                 border: 1px solid transparent;
                 border-radius: 8px;
                 padding: 9px 11px;
