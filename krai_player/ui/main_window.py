@@ -323,7 +323,7 @@ class FullscreenWindow(QWidget):
         header.addWidget(self._volume_osd_value)
         layout.addLayout(header)
         self._volume_osd_bar = QProgressBar()
-        self._volume_osd_bar.setRange(0, 125)
+        self._volume_osd_bar.setRange(0, 100)
         self._volume_osd_bar.setValue(80)
         self._volume_osd_bar.setTextVisible(False)
         layout.addWidget(self._volume_osd_bar)
@@ -424,7 +424,7 @@ class FullscreenWindow(QWidget):
         self._volume_osd.move(x, y)
 
     def show_volume_indicator(self, value, muted=False):
-        value = max(0, min(125, int(value)))
+        value = max(0, min(100, int(value)))
         self._volume_osd_title.setText("ЗВУК ВЫКЛЮЧЕН" if muted else "ГРОМКОСТЬ")
         self._volume_osd_value.setText("OFF" if muted else f"{value}%")
         self._volume_bar_animation.stop()
@@ -1463,7 +1463,7 @@ class KraiMainWindow(QMainWindow):
         vol.addWidget(self.mute_btn)
 
         self.vol_slider = QSlider(Qt.Horizontal)
-        self.vol_slider.setRange(0, 125)
+        self.vol_slider.setRange(0, 100)
         self.vol_slider.setFixedWidth(110)
         _style_chrome_volume_slider(self.vol_slider)
         self.vol_slider.valueChanged.connect(self.on_volume_changed)
@@ -1716,7 +1716,7 @@ class KraiMainWindow(QMainWindow):
         transport.addWidget(self.visualizer_fullscreen_mute_btn)
 
         self.visualizer_fullscreen_vol_slider = QSlider(Qt.Horizontal)
-        self.visualizer_fullscreen_vol_slider.setRange(0, 125)
+        self.visualizer_fullscreen_vol_slider.setRange(0, 100)
         self.visualizer_fullscreen_vol_slider.setFixedWidth(150)
         _style_chrome_volume_slider(self.visualizer_fullscreen_vol_slider)
         self.visualizer_fullscreen_vol_slider.valueChanged.connect(self.on_volume_changed)
@@ -1856,7 +1856,7 @@ class KraiMainWindow(QMainWindow):
         transport.addWidget(self.fullscreen_mute_btn)
 
         self.fullscreen_vol_slider = QSlider(Qt.Horizontal)
-        self.fullscreen_vol_slider.setRange(0, 125)
+        self.fullscreen_vol_slider.setRange(0, 100)
         self.fullscreen_vol_slider.setFixedWidth(126)
         _style_chrome_volume_slider(self.fullscreen_vol_slider)
         self.fullscreen_vol_slider.valueChanged.connect(self.on_volume_changed)
@@ -2000,7 +2000,7 @@ class KraiMainWindow(QMainWindow):
         if scale_index >= 0:
             self.scale_combo.setCurrentIndex(scale_index)
         self.apply_ui_scale()
-        vol = int(self.db.get_setting("volume", "80"))
+        vol = max(0, min(100, int(self.db.get_setting("volume", "80"))))
         self.vol_slider.setValue(vol)
         self.engine.set_volume(vol)
         self._sync_mute_buttons(self.engine.is_muted())
@@ -2819,7 +2819,7 @@ class KraiMainWindow(QMainWindow):
             self.toggle_mute()
             self._show_fullscreen_volume_osd()
             return self.vol_slider.value()
-        value = max(0, min(125, self.vol_slider.value() + int(command)))
+        value = max(0, min(100, self.vol_slider.value() + int(command)))
         if value > 0 and self.engine.is_muted():
             self.engine.set_mute(False)
             self._sync_mute_buttons(False)

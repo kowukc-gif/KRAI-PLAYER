@@ -95,11 +95,14 @@ class KraiPlaybackEngine(QObject):
         self._crossfade_muted = False
         self._crossfade_profile = "standard"
         self._crossfade_last_progress = 0.0
+        self._crossfade_last_old_volume = None
+        self._crossfade_last_new_volume = None
+        self._crossfade_completion_started_at = 0.0
         self._event_manager = None
         self._last_media_position_ms = 0
         self._last_media_duration_ms = 0
         self._crossfade_timer = QTimer(self)
-        self._crossfade_timer.setInterval(10)
+        self._crossfade_timer.setInterval(20)
         self._crossfade_timer.setTimerType(Qt.TimerType.PreciseTimer)
         self._crossfade_timer.timeout.connect(self._tick_crossfade)
 
@@ -188,6 +191,9 @@ class KraiPlaybackEngine(QObject):
         self._crossfade_muted = False
         self._crossfade_profile = "standard"
         self._crossfade_last_progress = 0.0
+        self._crossfade_last_old_volume = None
+        self._crossfade_last_new_volume = None
+        self._crossfade_completion_started_at = 0.0
 
     def _cancel_crossfade(self):
         self._crossfade_timer.stop()
@@ -344,11 +350,13 @@ class KraiPlaybackEngine(QObject):
         self._crossfade_profile = profile if profile in ("soft", "standard", "dj") else "standard"
         self._crossfade_last_progress = 0.0
 
-        if volume_ready:
-            try:
-                incoming.audio_set_mute(desired_mute)
-            except Exception:
-                pass
+        # Keep the new stream muted until the fade clock is armed. Unmuting it
+        # while its output is still negotiating can create a short burst/pop.
+        try:
+            incoming.audio_set_mute(True)
+            incoming.audio_set_volume(0)
+        except Exception:
+            pass
 
         self._crossfade_timer.start()
         return True
@@ -368,12 +376,24 @@ class KraiPlaybackEngine(QObject):
         else:
             old_curve = new_curve = progress
 
-        old_level = int(round(self._volume * math.cos(old_curve * math.pi / 2)))
-        new_level = int(round(self._volume * math.sin(new_curve * math.pi / 2)))
-        if self.player is not None:
-            self.player.audio_set_volume(old_level)
-        if self._crossfade_player is not None:
-            self._crossfade_player.audio_set_volume(new_level)
+        # LibVLC software volume is defined on a 0..100 percent scale.
+        # Clamp every gain and avoid repeating identical API calls on adjacent ticks.
+        base_volume = max(0, min(100, int(self._volume)))
+        old_level = max(0, min(100, int(round(
+            base_volume * math.cos(old_curve * math.pi / 2)
+        ))))
+        new_level = max(0, min(100, int(round(
+            base_volume * math.sin(new_curve * math.pi / 2)
+        ))))
+
+        if self.player is not None and old_level != self._crossfade_last_old_volume:
+            result = self.player.audio_set_volume(old_level)
+            if result == 0:
+                self._crossfade_last_old_volume = old_level
+        if self._crossfade_player is not None and new_level != self._crossfade_last_new_volume:
+            result = self._crossfade_player.audio_set_volume(new_level)
+            if result == 0:
+                self._crossfade_last_new_volume = new_level
 
     def _tick_crossfade(self):
         incoming = self._crossfade_player
@@ -452,11 +472,18 @@ class KraiPlaybackEngine(QObject):
                 self._crossfade_wait_elapsed_ms = 0.0
                 self._crossfade_started_at = now
                 try:
-                    incoming.set_rate(self.player.get_rate())
+                    current_rate = float(self.player.get_rate())
+                    if abs(current_rate - 1.0) > 0.001:
+                        incoming.set_rate(current_rate)
                 except Exception:
                     pass
                 try:
+                    # Establish a confirmed zero-volume baseline before exposing
+                    # the incoming stream. This avoids an unattenuated first buffer.
+                    incoming.audio_set_volume(0)
                     incoming.audio_set_mute(self._crossfade_muted)
+                    self._crossfade_last_new_volume = 0
+                    self._crossfade_last_old_volume = None
                 except Exception:
                     pass
 
@@ -493,13 +520,25 @@ class KraiPlaybackEngine(QObject):
                 self._apply_crossfade_levels(0.0)
                 return
 
-            self._crossfade_elapsed_ms += delta_ms
+            # Calculate from monotonic wall-clock time, not accumulated timer
+            # deltas. GUI scheduling jitter therefore cannot make the volume jump.
+            self._crossfade_elapsed_ms = max(
+                0.0, (now - self._crossfade_started_at) * 1000.0
+            )
             progress = min(
                 1.0,
                 self._crossfade_elapsed_ms / max(1.0, float(self._crossfade_duration_ms)),
             )
             self._apply_crossfade_levels(progress)
             if progress < 1.0:
+                return
+
+            # Give the output thread a short settling window with the outgoing
+            # stream at zero and the incoming stream at its final level before teardown.
+            if not self._crossfade_completion_started_at:
+                self._crossfade_completion_started_at = now
+                return
+            if now - self._crossfade_completion_started_at < 0.080:
                 return
 
             outgoing = self.player
@@ -710,7 +749,7 @@ class KraiPlaybackEngine(QObject):
             self.error_occurred.emit(message)
 
     def set_volume(self, volume: int):
-        self._volume = max(0, min(150, int(volume)))
+        self._volume = max(0, min(100, int(volume)))
         if self._crossfade_player is not None:
             progress = self._crossfade_elapsed_ms / max(1, self._crossfade_duration_ms)
             self._apply_crossfade_levels(progress)
