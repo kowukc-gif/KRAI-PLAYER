@@ -344,6 +344,77 @@ class FullscreenWindow(QWidget):
         self._volume_osd_animation.finished.connect(self._on_volume_osd_animation_finished)
         self._volume_osd_hiding = False
         self._volume_osd.hide()
+        self._build_now_playing_overlay()
+
+    def _build_now_playing_overlay(self):
+        """Keep the current audio title visible even while transport controls are hidden."""
+        self._now_playing_overlay = QFrame(self)
+        self._now_playing_overlay.setObjectName("VisualizerNowPlaying")
+        self._now_playing_overlay.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self._now_playing_overlay.setStyleSheet("""
+            QFrame#VisualizerNowPlaying {
+                background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                    stop:0 rgba(48, 57, 65, 224), stop:0.18 rgba(18, 23, 28, 232),
+                    stop:1 rgba(5, 8, 11, 224));
+                border: 1px solid rgba(224, 232, 238, 0.48);
+                border-top: 1px solid rgba(255, 255, 255, 0.72);
+                border-radius: 13px;
+            }
+            QFrame#VisualizerNowPlaying QLabel {
+                color: #F4F7F9;
+                background: transparent;
+                border: none;
+            }
+            QLabel#VisualizerNowPlayingCaption {
+                color: #AEBBC6;
+                font-size: 9px;
+                font-weight: 800;
+                letter-spacing: 1.4px;
+            }
+            QLabel#VisualizerNowPlayingTitle {
+                font-size: 15px;
+                font-weight: 800;
+            }
+            QLabel#VisualizerNowPlayingArtist {
+                color: #C0CAD1;
+                font-size: 11px;
+                font-weight: 600;
+            }
+        """)
+        self._now_playing_overlay.setFixedSize(430, 76)
+        layout = QVBoxLayout(self._now_playing_overlay)
+        layout.setContentsMargins(17, 8, 17, 8)
+        layout.setSpacing(2)
+        caption = QLabel("СЕЙЧАС ИГРАЕТ")
+        caption.setObjectName("VisualizerNowPlayingCaption")
+        self._now_playing_title = QLabel("Трек не выбран")
+        self._now_playing_title.setObjectName("VisualizerNowPlayingTitle")
+        self._now_playing_title.setTextInteractionFlags(Qt.NoTextInteraction)
+        self._now_playing_artist = QLabel("")
+        self._now_playing_artist.setObjectName("VisualizerNowPlayingArtist")
+        layout.addWidget(caption)
+        layout.addWidget(self._now_playing_title)
+        layout.addWidget(self._now_playing_artist)
+        self._position_now_playing_overlay()
+
+    def set_now_playing(self, title, artist=""):
+        if not getattr(self, "_now_playing_overlay", None):
+            return
+        self._now_playing_title.setText(str(title or "Без названия"))
+        self._now_playing_artist.setText(str(artist or ""))
+        self._now_playing_title.setToolTip(str(title or ""))
+        self._position_now_playing_overlay()
+        self._now_playing_overlay.raise_()
+
+    def _position_now_playing_overlay(self):
+        if not getattr(self, "_now_playing_overlay", None):
+            return
+        # The title remains visible above the auto-hiding transport panel.
+        bottom_clearance = self.CONTROLS_HEIGHT + 22
+        x = max(18, (self.width() - self._now_playing_overlay.width()) // 2)
+        y = max(18, self.height() - bottom_clearance - self._now_playing_overlay.height())
+        self._now_playing_overlay.move(x, y)
+        self._now_playing_overlay.raise_()
 
     def _position_volume_osd(self):
         if not getattr(self, "_volume_osd", None):
@@ -439,6 +510,7 @@ class FullscreenWindow(QWidget):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self._position_volume_osd()
+        self._position_now_playing_overlay()
         if self._controls_overlay:
             self._controls_overlay.setGeometry(
                 0,
@@ -2454,10 +2526,10 @@ class KraiMainWindow(QMainWindow):
     def add_music_paths_to_playlist(self, paths: list[str]):
         """Add dropped audio files and every audio file inside dropped folders."""
         if self._music_playlist_items is None:
+            # The Music page may not have been opened yet, so the QListWidget can
+            # still be empty even though the library already contains audio tracks.
             self._music_playlist_items = [
-                self.music_list.item(i).data(Qt.UserRole)
-                for i in range(self.music_list.count())
-                if self.music_list.item(i).data(Qt.UserRole)
+                dict(item) for item in self.db.get_all_media("audio", "", "added_at_desc")
             ]
 
         audio_paths = []
@@ -2476,9 +2548,10 @@ class KraiMainWindow(QMainWindow):
                         if classify_file(full_path) == "audio":
                             audio_paths.append((full_path, folder_path, folder_name))
 
-        known = {
-            os.path.normcase(os.path.abspath(item.get("file_path", "")))
+        existing_by_path = {
+            os.path.normcase(os.path.abspath(item.get("file_path", ""))): item
             for item in self._music_playlist_items
+            if item.get("file_path")
         }
         added_count = 0
         for audio_path, group_path, group_name in audio_paths:
@@ -2489,15 +2562,22 @@ class KraiMainWindow(QMainWindow):
             except (OSError, ValueError):
                 continue
             if group_path:
-                # This display-only metadata preserves the folder grouping without
-                # changing the database schema or the actual media file.
+                # Preserve the source folder label on the playlist entry only;
+                # no media file or database schema is changed.
                 track["_music_group_path"] = group_path
                 track["_music_group_name"] = group_name
             key = os.path.normcase(os.path.abspath(track.get("file_path", audio_path)))
-            if key not in known:
+            if key not in existing_by_path:
                 self._music_playlist_items.append(track)
-                known.add(key)
+                existing_by_path[key] = track
                 added_count += 1
+            elif group_path:
+                # If a song was already in the library as a loose file, importing
+                # its containing folder should still give it the requested folder header.
+                existing = existing_by_path[key]
+                if not existing.get("_music_group_path"):
+                    existing["_music_group_path"] = group_path
+                    existing["_music_group_name"] = group_name
 
         self.refresh_all_views()
         if added_count:
@@ -2623,6 +2703,11 @@ class KraiMainWindow(QMainWindow):
         self._crossfade_starting = False
         if getattr(self, "fullscreen_title_lbl", None):
             self.fullscreen_title_lbl.setText(info.get("title", "KRAI PLAYER"))
+        visualizer_window = getattr(self, "_visualizer_fullscreen_window", None)
+        if visualizer_window and visualizer_window.isVisible():
+            visualizer_window.set_now_playing(
+                info.get("title", "Без названия"), info.get("artist", "")
+            )
 
     def on_seek_released(self):
         self._is_seeking = False
@@ -2950,6 +3035,9 @@ class KraiMainWindow(QMainWindow):
         self._visualizer_fullscreen = True
         self._visualizer_fullscreen_window.showFullScreen()
         self.visualizer.show()
+        self._visualizer_fullscreen_window.set_now_playing(
+            self.now_title_lbl.text(), self.now_sub_lbl.text()
+        )
         self._visualizer_fullscreen_window.start_mouse_tracking()
 
     def exit_visualizer_fullscreen(self):
