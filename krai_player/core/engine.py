@@ -717,10 +717,12 @@ class KraiPlaybackEngine(QObject):
         self._cancel_crossfade()
         if not self.player:
             return
-        dur = self.player.get_length()
+        dur = self.get_duration_ms()
         if dur > 0:
             clamped = max(0, min(int(target_ms), dur))
             self.player.set_time(clamped)
+            self._last_media_position_ms = clamped
+            self._last_media_duration_ms = dur
             self.position_changed.emit(clamped, dur)
 
     def seek_relative_ms(self, delta_ms: int):
@@ -860,17 +862,45 @@ class KraiPlaybackEngine(QObject):
         except Exception:
             pass
 
+    def _get_media_duration_fallback(self) -> int:
+        """Return a known duration when LibVLC has not populated get_length yet."""
+        candidates = []
+        info_duration = (self.current_media_info or {}).get("duration_ms", 0)
+        try:
+            candidates.append(int(info_duration or 0))
+        except (TypeError, ValueError):
+            pass
+        try:
+            media = self.player.get_media() if self.player else None
+            if media is not None:
+                candidates.append(int(media.get_duration() or 0))
+        except Exception:
+            pass
+        return max((value for value in candidates if value > 0), default=0)
+
     def get_position_ms(self) -> int:
         if not self.player:
             return 0
-        t = self.player.get_time()
-        return max(0, int(t))
+        try:
+            current = int(self.player.get_time())
+        except Exception:
+            current = -1
+        if current >= 0:
+            return current
+        return max(0, int(self._last_media_position_ms))
 
     def get_duration_ms(self) -> int:
         if not self.player:
             return 0
-        d = self.player.get_length()
-        return max(0, int(d))
+        try:
+            duration = int(self.player.get_length())
+        except Exception:
+            duration = -1
+        if duration > 0:
+            return duration
+        if self._last_media_duration_ms > 0:
+            return int(self._last_media_duration_ms)
+        return self._get_media_duration_fallback()
 
     def _on_poll(self):
         if not self.player or not self.vlc:
@@ -878,8 +908,26 @@ class KraiPlaybackEngine(QObject):
 
         state = self.player.get_state()
         if state == self.vlc.State.Playing:
-            dur = self.player.get_length()
-            cur = self.player.get_time()
+            try:
+                dur = int(self.player.get_length())
+            except Exception:
+                dur = -1
+            if dur <= 0:
+                dur = self.get_duration_ms()
+
+            try:
+                cur = int(self.player.get_time())
+            except Exception:
+                cur = -1
+
+            # VLC can briefly return -1/0 while the audio clock and metadata
+            # are initializing. Preserve the last confirmed values instead of
+            # leaving the UI frozen at 00:00 until the user seeks manually.
+            if cur < 0:
+                cur = self._last_media_position_ms
+            elif cur == 0 and self._last_media_position_ms > 0:
+                cur = self._last_media_position_ms
+
             if self._pending_seek_ms > 0 and dur > 0:
                 seek_to = min(self._pending_seek_ms, max(0, dur - 2000))
                 self._pending_seek_ms = 0
@@ -903,6 +951,9 @@ class KraiPlaybackEngine(QObject):
                 self.state_changed.emit("playing")
 
             if dur > 0 and cur >= 0:
+                # A successful VLC reading refreshes both cached values. If
+                # only one is temporarily unavailable, the fallback above
+                # keeps position/time labels moving rather than resetting.
                 self._last_media_position_ms = max(0, int(cur))
                 self._last_media_duration_ms = max(0, int(dur))
                 self.position_changed.emit(cur, dur)
