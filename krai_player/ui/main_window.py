@@ -135,7 +135,7 @@ class VideoSurface(QWidget):
                 return True, 0
             if code == 0x0203:  # WM_LBUTTONDBLCLK
                 self._click_timer.stop()
-                self._double_click_callback()
+                QTimer.singleShot(0, self._double_click_callback)
                 return True, 0
             if code == 0x0202:  # WM_LBUTTONUP
                 return True, 0
@@ -184,7 +184,7 @@ class VideoSurface(QWidget):
     def mouseDoubleClickEvent(self, event):
         if event.button() == Qt.LeftButton:
             self._click_timer.stop()
-            self._double_click_callback()
+            QTimer.singleShot(0, self._double_click_callback)
             event.accept()
             return
         super().mouseDoubleClickEvent(event)
@@ -653,6 +653,8 @@ class KraiMainWindow(QMainWindow):
         self.repeat_mode = self.db.get_setting("repeat_mode", "off")
         self._is_seeking = False
         self._is_fullscreen = False
+        self._visualizer_fullscreen = False
+        self._visualizer_fullscreen_window = None
         self._mini_mode = False
         self._normal_window_size = None
         self._normal_minimum_size = None
@@ -1058,8 +1060,6 @@ class KraiMainWindow(QMainWindow):
         ll.addWidget(self.music_title_lbl)
         ll.addWidget(self.music_artist_lbl)
 
-        self._visualizer_host = left
-        self._visualizer_layout = ll
         self.visualizer = NeonVisualizerWidget()
         self.visualizer.set_style(self.db.get_setting("visualizer_style", "metal"))
         self.visualizer.set_fullscreen_callback(self.toggle_visualizer_fullscreen)
@@ -1123,8 +1123,22 @@ class KraiMainWindow(QMainWindow):
         self.visualizer_size_slider.valueChanged.connect(self.set_visualizer_height)
         self.set_visualizer_height(saved_visualizer_height)
 
-        self._visualizer_layout_index = ll.count()
-        ll.addWidget(self.visualizer, 1)
+        # Keep the visualizer in a dedicated fixed-height host. The equalizer
+        # lives below this host and can never paint over or intercept its clicks.
+        self._visualizer_host = QFrame()
+        self._visualizer_host.setObjectName("VisualizerHost")
+        self._visualizer_host.setStyleSheet(
+            "QFrame#VisualizerHost { background: transparent; border: none; }"
+        )
+        self._visualizer_layout = QVBoxLayout(self._visualizer_host)
+        self._visualizer_layout.setContentsMargins(0, 0, 0, 0)
+        self._visualizer_layout.setSpacing(0)
+        self._visualizer_layout_index = 0
+        self.visualizer.setParent(self._visualizer_host)
+        self.visualizer.setFixedHeight(saved_visualizer_height)
+        self._visualizer_layout.addWidget(self.visualizer)
+        self._visualizer_host.setFixedHeight(saved_visualizer_height)
+        ll.addWidget(self._visualizer_host, 0)
         self._sync_visualizer_style_buttons()
 
         eq_top = QHBoxLayout()
@@ -1659,6 +1673,9 @@ class KraiMainWindow(QMainWindow):
             self.visualizer_size_value.setText(f"{height}px")
         if getattr(self, "visualizer", None) and not getattr(self, "_visualizer_fullscreen", False):
             self.visualizer.setFixedHeight(height)
+            host = getattr(self, "_visualizer_host", None)
+            if host is not None:
+                host.setFixedHeight(height)
         if hasattr(self, "db"):
             self.db.set_setting("visualizer_height", str(height))
 
@@ -2167,12 +2184,17 @@ class KraiMainWindow(QMainWindow):
         try:
             # A hidden QStackedWidget page can recreate its native HWND when
             # shown again. Ensure the widget is exposed before asking Qt for it.
+            page_layout = getattr(self, "_video_page_layout", None)
+            if page_layout is not None:
+                page_layout.activate()
             if not surface.isVisible():
                 surface.show()
             surface.setAttribute(Qt.WA_NativeWindow, True)
+            surface.raise_()
             win_id = int(surface.winId())
             if win_id:
                 self.engine.set_video_output(win_id)
+                surface.raise_()
         except (RuntimeError, TypeError, ValueError):
             return
 
@@ -3202,6 +3224,7 @@ class KraiMainWindow(QMainWindow):
         self._fullscreen_space.setContext(Qt.WindowShortcut)
         self._fullscreen_window.showFullScreen()
         self.video_surface.show()
+        self.video_surface.raise_()
         self._is_fullscreen = True
         self._fullscreen_window.start_mouse_tracking()
         QTimer.singleShot(250, self._bind_fullscreen_video_output)
@@ -3210,7 +3233,9 @@ class KraiMainWindow(QMainWindow):
         if not self._is_fullscreen or not self.video_surface:
             return
         self.video_surface.winId()
+        self.video_surface.raise_()
         self.engine.set_video_output(int(self.video_surface.winId()))
+        self.video_surface.raise_()
 
     def exit_fullscreen(self):
         if not self._is_fullscreen:
@@ -3229,14 +3254,17 @@ class KraiMainWindow(QMainWindow):
             self._fullscreen_escape = None
             self._fullscreen_space = None
             self._fullscreen_controls = None
+        if self._video_page_layout is not None:
+            self._video_page_layout.activate()
         self.video_surface.show()
+        self.video_surface.raise_()
         if getattr(self, "_window_was_maximized", False):
             self.showMaximized()
         else:
             self.showNormal()
         self.raise_()
         self.activateWindow()
-        QTimer.singleShot(180, lambda: self.engine.set_video_output(int(self.video_surface.winId())))
+        QTimer.singleShot(180, self._reattach_video_output)
     def toggle_visualizer_fullscreen(self):
         if getattr(self, "_visualizer_fullscreen", False):
             self.exit_visualizer_fullscreen()
@@ -3256,6 +3284,7 @@ class KraiMainWindow(QMainWindow):
         fullscreen_layout = QVBoxLayout(self._visualizer_fullscreen_window)
         fullscreen_layout.setContentsMargins(0, 0, 0, 0)
         self.visualizer.setParent(self._visualizer_fullscreen_window)
+        self._visualizer_host.hide()
         self.visualizer.setMinimumSize(0, 0)
         self.visualizer.setMaximumSize(16777215, 16777215)
         fullscreen_layout.addWidget(self.visualizer, 1)
@@ -3290,12 +3319,16 @@ class KraiMainWindow(QMainWindow):
         self.visualizer.setParent(self._visualizer_host)
         self.visualizer.setMinimumSize(0, 0)
         self.visualizer.setMaximumSize(16777215, 16777215)
-        self.visualizer.setFixedHeight(
+        restored_height = (
             self.visualizer_size_slider.value()
             if getattr(self, "visualizer_size_slider", None) else 160
         )
+        self.visualizer.setFixedHeight(restored_height)
         self._visualizer_layout.insertWidget(self._visualizer_layout_index, self.visualizer)
+        self._visualizer_host.setFixedHeight(restored_height)
+        self._visualizer_host.show()
         self.visualizer.show()
+        self.visualizer.raise_()
         if window:
             window.hide()
             window.deleteLater()
