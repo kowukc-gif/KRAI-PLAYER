@@ -2131,7 +2131,7 @@ class KraiMainWindow(QMainWindow):
         )
 
     def _reattach_video_output(self):
-        """Rebind LibVLC after Qt has exposed the video page's native surface."""
+        """Rebind LibVLC to the currently exposed native video surface."""
         surface = getattr(self, "video_surface", None)
         pages = getattr(self, "pages", None)
         if surface is None or pages is None or pages.currentIndex() != 0:
@@ -2142,11 +2142,21 @@ class KraiMainWindow(QMainWindow):
             return
 
         try:
+            # A hidden QStackedWidget page can recreate its native HWND when
+            # shown again. Ensure the widget is exposed before asking Qt for it.
+            if not surface.isVisible():
+                surface.show()
+            surface.setAttribute(Qt.WA_NativeWindow, True)
             win_id = int(surface.winId())
             if win_id:
                 self.engine.set_video_output(win_id)
         except (RuntimeError, TypeError, ValueError):
             return
+
+    def _schedule_video_output_rebind(self):
+        """Retry the VLC video HWND binding after page/media transitions settle."""
+        for delay_ms in (0, 120, 350, 750, 1300):
+            QTimer.singleShot(delay_ms, self._reattach_video_output)
 
     def switch_page(self, key: str, restore_playback: bool = True):
         mapping = {"video": 0, "music": 1, "settings": 2}
@@ -2177,10 +2187,9 @@ class KraiMainWindow(QMainWindow):
             self._restore_tab_playback_state(key)
 
         if key == "video":
-            # The video page may have been hidden while Music was active.
-            # Rebind once Qt has exposed its native HWND, then retry after layout settles.
-            QTimer.singleShot(0, self._reattach_video_output)
-            QTimer.singleShot(180, self._reattach_video_output)
+            # Rebind after Qt exposes the page and again after layout/native
+            # surface creation has settled.
+            self._schedule_video_output_rebind()
 
     def refresh_all_views(self):
         search = self.search_input.text()
@@ -2854,6 +2863,11 @@ class KraiMainWindow(QMainWindow):
         self.cur_time_lbl.setText("00:00")
         initial_duration = int(info.get("duration_ms", 0) or 0)
         is_video = info.get("media_type") == "video"
+        if is_video and getattr(self, "_current_page_key", "") == "video":
+            # media_loaded is emitted only after VLC has received the new media.
+            # Binding only during tab-switch can run too early, while the
+            # previous audio item is still attached to the player.
+            self._schedule_video_output_rebind()
         if getattr(self, "video_seek_slider", None):
             self.video_seek_slider.blockSignals(True)
             self.video_seek_slider.setValue(0)
