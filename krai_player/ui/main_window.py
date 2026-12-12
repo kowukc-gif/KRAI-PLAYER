@@ -304,42 +304,87 @@ class FullscreenVideoControls(QFrame):
         self.setAttribute(Qt.WA_StyledBackground, True)
         self.setStyleSheet("""
             QFrame#FullscreenVideoControls {
-                background: rgba(18, 25, 35, 226);
-                border: 1px solid rgba(231, 240, 250, 105);
-                border-top: 1px solid rgba(255,255,255,165);
-                border-radius: 17px;
+                background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                    stop:0 rgba(48, 59, 72, 238),
+                    stop:0.10 rgba(25, 34, 45, 246),
+                    stop:0.55 rgba(12, 19, 28, 250),
+                    stop:1 rgba(5, 10, 17, 252));
+                border: 1px solid rgba(224, 235, 246, 145);
+                border-top: 1px solid rgba(255,255,255,220);
+                border-bottom: 1px solid rgba(0,0,0,230);
+                border-radius: 19px;
             }
-            QLabel { color: #F4F7FB; background: transparent; border: none; }
+            QLabel { color: #E8EEF5; background: transparent; border: none; }
             QPushButton {
-                color: #F8FAFD; min-width: 38px; min-height: 38px;
-                max-width: 38px; max-height: 38px; padding: 0;
-                background: qlineargradient(x1:0,y1:0,x2:0,y2:1,
-                    stop:0 rgba(226,234,244,225), stop:0.16 rgba(119,134,153,235),
-                    stop:0.52 rgba(61,74,91,245), stop:1 rgba(24,33,45,250));
-                border: 1px solid rgba(255,255,255,145);
-                border-top: 1px solid rgba(255,255,255,225);
-                border-bottom: 1px solid rgba(0,0,0,155);
-                border-radius: 20px; font-weight: 750;
+                color: #F8FAFD;
+                min-width: 44px; min-height: 44px;
+                max-width: 44px; max-height: 44px;
+                padding: 0;
+                background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                    stop:0 #FFFFFF,
+                    stop:0.07 #E8EDF2,
+                    stop:0.19 #BFC9D3,
+                    stop:0.34 #8997A6,
+                    stop:0.49 #657383,
+                    stop:0.51 #526171,
+                    stop:0.76 #303D4C,
+                    stop:1 #17212D);
+                border: 1px solid rgba(226, 236, 245, 220);
+                border-top: 2px solid rgba(255,255,255,245);
+                border-left: 1px solid rgba(255,255,255,150);
+                border-right: 1px solid rgba(7,13,20,210);
+                border-bottom: 2px solid rgba(0,0,0,235);
+                border-radius: 22px;
             }
-            QPushButton:hover { border-color: #FFFFFF; background: rgba(174,190,210,245); }
-            QPushButton:pressed { background: rgba(22,31,43,245); border-top-color: rgba(0,0,0,180); }
-            QPushButton#FullscreenPlayButton {
-                min-width: 48px; min-height: 48px; max-width: 48px; max-height: 48px;
-                border-radius: 25px;
-                background: qlineargradient(x1:0,y1:0,x2:0,y2:1,
-                    stop:0 #FFFFFF, stop:0.16 #E2E9F1, stop:0.53 #9BA9BA, stop:1 #354253);
-                border: 1px solid rgba(255,255,255,240);
+            QPushButton:hover {
+                background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                    stop:0 #FFFFFF, stop:0.16 #F2F6FA,
+                    stop:0.42 #C4D0DC, stop:0.68 #8292A3, stop:1 #3A4A5C);
+                border: 1px solid #FFFFFF;
                 border-top: 2px solid #FFFFFF;
             }
-            QSlider::groove:horizontal { height: 5px; background: rgba(190,205,222,70); border-radius: 3px; }
-            QSlider::sub-page:horizontal { background: #DCE7F4; border-radius: 3px; }
-            QSlider::handle:horizontal { width: 13px; margin: -5px 0; border-radius: 7px; background: #FFFFFF; border: 1px solid #B7C4D5; }
+            QPushButton:pressed {
+                background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                    stop:0 #263342, stop:0.42 #465566, stop:1 #AEBBC8);
+                border-top: 2px solid rgba(0,0,0,210);
+                border-bottom: 1px solid rgba(255,255,255,160);
+                padding-top: 2px;
+            }
+            QPushButton#FullscreenPlayButton {
+                min-width: 56px; min-height: 56px;
+                max-width: 56px; max-height: 56px;
+                border-radius: 28px;
+                background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                    stop:0 #FFFFFF,
+                    stop:0.08 #F2F5F8,
+                    stop:0.20 #D3DCE5,
+                    stop:0.38 #A4B1BE,
+                    stop:0.52 #7C8B9A,
+                    stop:0.54 #69798A,
+                    stop:0.80 #3A4959,
+                    stop:1 #1A2532);
+                border: 1px solid rgba(245, 249, 253, 245);
+                border-top: 2px solid #FFFFFF;
+                border-bottom: 2px solid rgba(0,0,0,235);
+            }
+            QPushButton#FullscreenPlayButton:hover {
+                background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                    stop:0 #FFFFFF, stop:0.18 #FFFFFF,
+                    stop:0.48 #DDE5EC, stop:0.76 #9EADBC, stop:1 #526273);
+            }
+            QPushButton#FullscreenPlayButton:pressed {
+                background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                    stop:0 #344354, stop:0.52 #788898, stop:1 #D3DCE5);
+            }
+            QSlider::groove:horizontal { height: 5px; background: rgba(190,205,222,90); border-radius: 3px; }
+            QSlider::sub-page:horizontal { background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #8798AA, stop:1 #F4F7FA); border-radius: 3px; }
+            QSlider::handle:horizontal { width: 15px; margin: -6px 0; border-radius: 8px; background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #FFFFFF, stop:0.45 #D7E0E8, stop:1 #7F8D9B); border: 1px solid #F8FBFD; }
         """)
-        self.setFixedHeight(82)
+        self.setFixedHeight(90)
 
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(15, 9, 15, 9)
-        layout.setSpacing(9)
+        layout.setContentsMargins(18, 10, 18, 10)
+        layout.setSpacing(12)
 
         self.title_label = QLabel("KRAI PLAYER")
         self.title_label.setMinimumWidth(110)
