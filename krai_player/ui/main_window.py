@@ -1643,6 +1643,7 @@ class KraiMainWindow(QMainWindow):
             it.setSizeHint(QSize(0, 58))
             it.setData(Qt.UserRole, track)
             self.music_list.addItem(it)
+        self._highlight_playing_audio_items()
 
         self.playlists_list.clear()
         for pl in self.db.get_playlists():
@@ -1965,7 +1966,34 @@ class KraiMainWindow(QMainWindow):
         self.db.update_playback_progress(self.engine.current_path, position_ms, int(duration_ms))
         self._last_saved_pos = position_ms
 
+    def _highlight_playing_audio_items(self):
+        current_path = os.path.normcase(os.path.normpath(getattr(self.engine, "current_path", "") or ""))
+        current_info = getattr(self.engine, "current_media_info", {}) or {}
+        is_audio = current_info.get("media_type") == "audio" and bool(current_path)
+
+        for widget in (getattr(self, "music_list", None), getattr(self, "playlist_tracks_list", None)):
+            if widget is None:
+                continue
+            for index in range(widget.count()):
+                row = widget.item(index)
+                track = row.data(Qt.UserRole) or {}
+                track_path = os.path.normcase(os.path.normpath(track.get("file_path", "") or ""))
+                active = is_audio and track_path == current_path
+                if active:
+                    row.setBackground(QColor("#465568"))
+                    row.setForeground(QColor("#FFFFFF"))
+                    font = row.font()
+                    font.setBold(True)
+                    row.setFont(font)
+                else:
+                    row.setBackground(QColor(0, 0, 0, 0))
+                    row.setForeground(QColor("#D7DEE8"))
+                    font = row.font()
+                    font.setBold(False)
+                    row.setFont(font)
+
     def on_engine_media_loaded(self, info: dict):
+        self._highlight_playing_audio_items()
         self.now_title_lbl.setText(info.get("title", "Без названия"))
         self.now_sub_lbl.setText(info.get("artist", ""))
         self.video_meta_lbl.setText(f"🎬 {info.get('title', '')} {info.get('resolution', '')}")
@@ -2486,6 +2514,7 @@ class KraiMainWindow(QMainWindow):
             li.setSizeHint(QSize(0, 66))
             li.setData(Qt.UserRole, item)
             self.playlist_tracks_list.addItem(li)
+        self._highlight_playing_audio_items()
 
     def on_playlist_track_double_clicked(self, item: QListWidgetItem):
         if item.data(Qt.UserRole):
