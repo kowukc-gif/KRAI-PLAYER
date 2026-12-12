@@ -33,7 +33,13 @@ def extract_metadata(file_path: str) -> dict:
     resolution = ""
     codec = p.suffix.lstrip(".").upper()
     bitrate = 0
-    file_size = p.stat().st_size if p.exists() else 0
+    try:
+        file_stat = p.stat()
+        file_size = file_stat.st_size
+        modified_at_ns = file_stat.st_mtime_ns
+    except OSError:
+        file_size = 0
+        modified_at_ns = 0
     poster_path = ""
 
     # Look for sidecar poster/cover image in the same folder
@@ -88,6 +94,7 @@ def extract_metadata(file_path: str) -> dict:
         "codec": codec,
         "bitrate": bitrate,
         "file_size": file_size,
+        "modified_at_ns": modified_at_ns,
         "poster_path": poster_path,
     }
 
@@ -161,12 +168,18 @@ def _extract_embedded_art(mf, file_path: str) -> str:
 
 class LibraryScannerWorker(QThread):
     progress = Signal(int, str)
-    item_scanned = Signal(dict)
+    batch_scanned = Signal(list)
     finished_scan = Signal(int)
 
-    def __init__(self, paths: list[str], parent=None):
+    def __init__(
+        self,
+        paths: list[str],
+        parent=None,
+        known_cache: dict[str, tuple[int, int]] | None = None,
+    ):
         super().__init__(parent)
         self.paths = paths
+        self.known_cache = known_cache or {}
         self._cancelled = False
 
     def cancel(self):
@@ -174,31 +187,59 @@ class LibraryScannerWorker(QThread):
 
     def run(self):
         files_to_scan: list[str] = []
-        for p in self.paths:
-            if not os.path.exists(p):
+        seen: set[str] = set()
+
+        def add_if_changed(file_path: str):
+            try:
+                stat = os.stat(file_path)
+            except OSError:
+                return
+            key = os.path.normcase(os.path.abspath(file_path))
+            if key in seen:
+                return
+            seen.add(key)
+            cached = self.known_cache.get(key)
+            current = (int(stat.st_size), int(stat.st_mtime_ns))
+            if cached == current:
+                return
+            files_to_scan.append(file_path)
+
+        for path in self.paths:
+            if not os.path.exists(path):
                 continue
-            if os.path.isfile(p):
-                if classify_file(p):
-                    files_to_scan.append(p)
-            elif os.path.isdir(p):
-                for root, _, filenames in os.walk(p):
+            if os.path.isfile(path):
+                if classify_file(path):
+                    add_if_changed(path)
+            elif os.path.isdir(path):
+                for root, _, filenames in os.walk(path):
                     if self._cancelled:
+                        self.finished_scan.emit(0)
                         return
-                    for fn in filenames:
-                        full = os.path.join(root, fn)
-                        if classify_file(full):
-                            files_to_scan.append(full)
+                    for filename in filenames:
+                        full_path = os.path.join(root, filename)
+                        if classify_file(full_path):
+                            add_if_changed(full_path)
 
         total = len(files_to_scan)
         count = 0
-        for idx, fp in enumerate(files_to_scan, start=1):
+        batch: list[dict] = []
+        for index, file_path in enumerate(files_to_scan, start=1):
             if self._cancelled:
                 break
-            meta = extract_metadata(fp)
-            self.item_scanned.emit(meta)
-            count += 1
-            if idx % 5 == 0 or idx == total:
-                pct = int((idx / max(1, total)) * 100)
-                self.progress.emit(pct, os.path.basename(fp))
+            try:
+                batch.append(extract_metadata(file_path))
+                count += 1
+            except OSError:
+                continue
 
+            if len(batch) >= 50:
+                self.batch_scanned.emit(batch)
+                batch = []
+
+            if index % 20 == 0 or index == total:
+                percent = int((index / max(1, total)) * 100)
+                self.progress.emit(percent, os.path.basename(file_path))
+
+        if batch:
+            self.batch_scanned.emit(batch)
         self.finished_scan.emit(count)
