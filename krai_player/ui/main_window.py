@@ -1173,9 +1173,32 @@ class KraiMainWindow(QMainWindow):
         music_actions.addWidget(play_all)
         rl.addLayout(music_actions)
         self.music_list = MusicPlaylistWidget()
-        # The playing-track marker is painted independently from mouse selection.
-        # A manual click must not move the marker before playback actually changes.
-        self.music_list.setSelectionMode(QListWidget.NoSelection)
+        # Keep three independent visual states:
+        # playing row (set by _sync_music_list_current_track),
+        # mouse-selected row (native QListWidget selection),
+        # hover row (QSS :hover).
+        self.music_list.setObjectName("MusicPlaylist")
+        self.music_list.setSelectionMode(QListWidget.SingleSelection)
+        self.music_list.setSelectionBehavior(QListWidget.SelectRows)
+        self.music_list.setMouseTracking(True)
+        self.music_list.setStyleSheet("""
+            QListWidget#MusicPlaylist::item {
+                color: #D7DEE8;
+                background: transparent;
+                border: 1px solid transparent;
+                border-radius: 8px;
+                padding: 9px 11px;
+            }
+            QListWidget#MusicPlaylist::item:hover {
+                background: rgba(117, 151, 177, 0.22);
+                border: 1px solid rgba(164, 193, 214, 0.30);
+            }
+            QListWidget#MusicPlaylist::item:selected {
+                background: rgba(104, 132, 155, 0.58);
+                border: 1px solid rgba(205, 220, 232, 0.68);
+                color: #FFFFFF;
+            }
+        """)
         self.music_list.setIconSize(QSize(62, 62))
         self.music_list.setSpacing(4)
         self.music_list.itemDoubleClicked.connect(self.on_music_item_double_clicked)
@@ -2270,15 +2293,21 @@ class KraiMainWindow(QMainWindow):
         self._sync_music_list_current_track()
 
     def _sync_music_list_current_track(self):
-        """Paint the playing row without using QListWidget's mouse-selection state."""
+        """Keep the playing row marked and visible, independently of mouse selection."""
         if not hasattr(self, "music_list"):
             return
 
         current_path = getattr(self.engine, "current_path", "") or ""
-        current_key = (
-            os.path.normcase(os.path.abspath(current_path))
-            if current_path else ""
-        )
+
+        def path_key(path):
+            if not path:
+                return ""
+            return os.path.normcase(
+                os.path.realpath(os.path.abspath(os.path.expanduser(str(path))))
+            )
+
+        current_key = path_key(current_path)
+        active_row = None
 
         for index in range(self.music_list.count()):
             row = self.music_list.item(index)
@@ -2288,19 +2317,32 @@ class KraiMainWindow(QMainWindow):
                 continue
 
             track_path = track.get("file_path", "") or ""
-            track_key = (
-                os.path.normcase(os.path.abspath(track_path))
-                if track_path else ""
-            )
-            active = bool(current_key and track_key == current_key)
+            track_key = path_key(track_path)
+            active = bool(current_key and track_key and track_key == current_key)
 
-            # Paint only the row matching the engine's actual current file.
-            # NoSelection prevents a mouse click from painting another row as active.
-            row.setBackground(QColor("#465568") if active else QColor(0, 0, 0, 0))
+            # Some library paths may resolve through a symlink/junction. Use
+            # samefile as a fallback so the playing marker follows the real file.
+            if not active and current_path and track_path:
+                try:
+                    active = os.path.samefile(current_path, track_path)
+                except (OSError, ValueError, TypeError):
+                    pass
+
+            if active:
+                active_row = row
+
+            # This background belongs only to the actual playing file.
+            # Mouse selection and hover are painted separately by QListWidget.
+            row.setBackground(QColor("#344B5C") if active else QBrush(Qt.NoBrush))
             row.setForeground(QColor("#FFFFFF") if active else QColor("#D7DEE8"))
             font = row.font()
             font.setBold(active)
             row.setFont(font)
+
+        # Follow automatic next-track changes and manual playback changes,
+        # without changing the user's independent mouse-selected row.
+        if active_row is not None:
+            self.music_list.scrollToItem(active_row)
 
     def _populate_video_list(self, items: list[dict]):
         self.video_list.clear()
