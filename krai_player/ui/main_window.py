@@ -2216,10 +2216,19 @@ class KraiMainWindow(QMainWindow):
                 or needle in str(track.get("file_path", "")).casefold()
             ]
         # Keep tracks grouped by the source folder they were imported from.
+        # Refresh provenance on cached playlist entries after a background folder scan.
+        for track in source_tracks:
+            if not track.get("_music_group_path") and not track.get("source_folder"):
+                file_path = track.get("file_path", "")
+                if file_path:
+                    library_item = self.db.get_media_by_path(file_path)
+                    if library_item and library_item.get("source_folder"):
+                        track["source_folder"] = library_item["source_folder"]
+
         # Tracks without folder provenance remain in their original ungrouped section.
         grouped_tracks = {}
         for track in source_tracks:
-            group_path = track.get("_music_group_path") or ""
+            group_path = track.get("_music_group_path") or track.get("source_folder") or ""
             grouped_tracks.setdefault(group_path, []).append(track)
 
         for group_path, tracks in grouped_tracks.items():
@@ -2292,16 +2301,31 @@ class KraiMainWindow(QMainWindow):
 
     def _populate_video_list(self, items: list[dict]):
         self.video_list.clear()
+        grouped_items = {}
         for item in items:
-            title = item.get("title") or os.path.splitext(
-                os.path.basename(item.get("file_path", ""))
-            )[0] or "Без названия"
-            resolution = item.get("resolution") or item.get("codec") or "Видеофайл"
-            duration = format_ms(int(item.get("duration_ms", 0) or 0))
-            row = QListWidgetItem(f"▶   {title}    ·    {resolution}    ·    {duration}")
-            row.setData(Qt.UserRole, item)
-            row.setToolTip(item.get("file_path", ""))
-            self.video_list.addItem(row)
+            source_folder = item.get("source_folder") or ""
+            grouped_items.setdefault(source_folder, []).append(item)
+
+        for source_folder, folder_items in grouped_items.items():
+            if source_folder:
+                folder_name = os.path.basename(os.path.normpath(source_folder)) or source_folder
+                header = QListWidgetItem(f"📁  {folder_name}   ·   {len(folder_items)} видео")
+                header.setFlags(Qt.ItemIsEnabled)
+                header.setSizeHint(QSize(0, 38))
+                header.setFont(QFont(header.font().family(), header.font().pointSize(), QFont.Bold))
+                header.setToolTip(source_folder)
+                self.video_list.addItem(header)
+
+            for item in folder_items:
+                title = item.get("title") or os.path.splitext(
+                    os.path.basename(item.get("file_path", ""))
+                )[0] or "Без названия"
+                resolution = item.get("resolution") or item.get("codec") or "Видеофайл"
+                duration = format_ms(int(item.get("duration_ms", 0) or 0))
+                row = QListWidgetItem(f"▶   {title}    ·    {resolution}    ·    {duration}")
+                row.setData(Qt.UserRole, item)
+                row.setToolTip(item.get("file_path", ""))
+                self.video_list.addItem(row)
         self._update_video_library_controls()
         self._sync_video_list_current_item()
 
@@ -2341,9 +2365,15 @@ class KraiMainWindow(QMainWindow):
     def _update_video_library_controls(self):
         if not hasattr(self, "video_list"):
             return
-        visible_total = self.video_list.count()
+        visible_total = sum(
+            1 for index in range(self.video_list.count())
+            if isinstance(self.video_list.item(index).data(Qt.UserRole), dict)
+        )
         total = self.db.count_media("video")
-        selected = len(self.video_list.selectedItems())
+        selected = sum(
+            1 for row in self.video_list.selectedItems()
+            if isinstance(row.data(Qt.UserRole), dict)
+        )
         scanner = getattr(self, "scanner", None)
         scanning = bool(
             (scanner and scanner.isRunning())
@@ -2366,9 +2396,18 @@ class KraiMainWindow(QMainWindow):
         self.video_clear_library_btn.setEnabled(total > 0 and not scanning)
 
     def toggle_video_library_select_all(self):
-        if not self.video_list.count():
+        media_rows = [
+            self.video_list.item(index)
+            for index in range(self.video_list.count())
+            if isinstance(self.video_list.item(index).data(Qt.UserRole), dict)
+        ]
+        if not media_rows:
             return
-        if len(self.video_list.selectedItems()) == self.video_list.count():
+        selected_rows = [
+            row for row in self.video_list.selectedItems()
+            if isinstance(row.data(Qt.UserRole), dict)
+        ]
+        if len(selected_rows) == len(media_rows):
             self.video_list.clearSelection()
         else:
             self.video_list.selectAll()
@@ -2667,7 +2706,7 @@ class KraiMainWindow(QMainWindow):
         added_count = 0
         for audio_path, group_path, group_name in audio_paths:
             try:
-                meta = extract_metadata(audio_path)
+                meta = extract_metadata(audio_path, source_folder=group_path)
                 self.db.upsert_media(meta)
                 track = dict(self.db.get_media_by_path(audio_path) or meta)
             except (OSError, ValueError):
@@ -2867,6 +2906,7 @@ class KraiMainWindow(QMainWindow):
         # media_loaded fires for manual playback, automatic next-track changes,
         # and the crossfade handoff, so all paths update the same highlighted row.
         self._sync_music_list_current_track()
+        self._sync_video_list_current_item()
         self._crossfade_starting = False
         if getattr(self, "fullscreen_title_lbl", None):
             self.fullscreen_title_lbl.setText(info.get("title", "KRAI PLAYER"))
@@ -3334,9 +3374,16 @@ class KraiMainWindow(QMainWindow):
         for path in video_paths:
             item = self.db.get_media_by_path(path)
             if item is None:
-                meta = extract_metadata(path)
+                meta = extract_metadata(path, source_folder=folder)
                 self.db.upsert_media(meta)
                 item = self.db.get_media_by_path(path) or meta
+            elif item.get("source_folder") != os.path.normpath(folder):
+                self.db.conn.execute(
+                    "UPDATE media_items SET source_folder = ? WHERE file_path = ?",
+                    (os.path.normpath(folder), os.path.normpath(path)),
+                )
+                self.db.conn.commit()
+                item = self.db.get_media_by_path(path) or item
             key = os.path.normcase(os.path.abspath(item.get("file_path", path)))
             if key not in known:
                 self._video_playlist_items.append(item)
