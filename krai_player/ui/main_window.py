@@ -1825,8 +1825,6 @@ class KraiMainWindow(QMainWindow):
 
     def _transition_to_music_item(self, item: dict):
         self._music_transition_pending = True
-        target_volume = self.vol_slider.value()
-
         def switch_track():
             self._music_transition_pending = False
             self._music_fade_in_pending = True
@@ -1894,7 +1892,7 @@ class KraiMainWindow(QMainWindow):
         if (
             info.get("media_type") == "audio"
             and dur_ms > 0
-            and dur_ms - cur_ms <= 1800
+            and dur_ms - cur_ms <= 850
             and self.play_queue
             and not self._music_transition_pending
             and self.repeat_mode != "one"
