@@ -198,13 +198,13 @@ class NeonVisualizerWidget(QWidget):
     """Multi-style, live 32-band FFT visualizer with a smooth 60 FPS render loop."""
 
     STYLE_LABELS = {
-        "metal": "KRAI METAL SPECTRUM",
-        "waves": "KRAI LIQUID WAVES",
-        "pulse": "KRAI BASS PULSE",
+        "metal": "PREMIUM SPECTRUM",
+        "waves": "LIQUID WAVES",
+        "pulse": "BASS PULSE",
         "neon": "NEON WAVE",
         "glass": "GLASS SPECTRUM",
         "classic": "CLASSIC EQ",
-        "circular": "KRAI CIRCULAR",
+        "circular": "CIRCULAR",
         "particles": "PARTICLES",
         "minimal": "MINIMAL",
     }
@@ -220,7 +220,7 @@ class NeonVisualizerWidget(QWidget):
         self._bass_pulse = 0.0
         self._previous_bass_input = 0.015
         self._phase = 0.0
-        self._style = "pulse"
+        self._style = "metal"
         self._fullscreen_callback = None
         self.setMinimumHeight(116)
         self.setMinimumWidth(260)
@@ -239,7 +239,7 @@ class NeonVisualizerWidget(QWidget):
     def set_style(self, style_name: str):
         style_name = str(style_name).lower().strip()
         if style_name not in self.STYLE_LABELS:
-            style_name = "pulse"
+            style_name = "metal"
         if self._style == style_name:
             return
         self._style = style_name
