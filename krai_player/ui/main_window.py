@@ -1722,8 +1722,10 @@ class KraiMainWindow(QMainWindow):
             self._save_playback_progress()
 
         if queue is not None:
-            self.play_queue = queue
-        elif not any(x["file_path"] == db_item["file_path"] for x in self.play_queue):
+            self.play_queue = list(queue)
+        else:
+            # A standalone selection starts a fresh queue for its media type.
+            # Never inherit an unrelated/stale queue from a previous playback session.
             self.play_queue = self.db.get_all_media(db_item.get("media_type"))
         self.queue_index = next(
             (i for i, queued in enumerate(self.play_queue)
@@ -1837,7 +1839,15 @@ class KraiMainWindow(QMainWindow):
     def play_next(self):
         if not self.play_queue or self._music_transition_pending:
             return
-        next_index = random.randint(0, len(self.play_queue) - 1) if self.shuffle_enabled else (self.queue_index + 1) % len(self.play_queue)
+        if len(self.play_queue) == 1 and self.repeat_mode != "all":
+            return
+        if self.shuffle_enabled and len(self.play_queue) > 1:
+            candidates = [i for i in range(len(self.play_queue)) if i != self.queue_index]
+            next_index = random.choice(candidates)
+        else:
+            if self.queue_index + 1 >= len(self.play_queue) and self.repeat_mode != "all":
+                return
+            next_index = (self.queue_index + 1) % len(self.play_queue)
         item = self.play_queue[next_index]
         current_info = getattr(self.engine, "current_media_info", {}) or {}
         if current_info.get("media_type") == "audio" and item.get("media_type") == "audio":
@@ -1849,6 +1859,8 @@ class KraiMainWindow(QMainWindow):
 
     def play_previous(self):
         if not self.play_queue or self._music_transition_pending:
+            return
+        if len(self.play_queue) == 1 and self.repeat_mode != "all":
             return
         previous_index = (self.queue_index - 1) % len(self.play_queue)
         item = self.play_queue[previous_index]
@@ -1898,6 +1910,11 @@ class KraiMainWindow(QMainWindow):
             and self.play_queue
             and not self._music_transition_pending
             and self.repeat_mode != "one"
+            and (
+                self.repeat_mode == "all"
+                or (self.shuffle_enabled and len(self.play_queue) > 1)
+                or self.queue_index + 1 < len(self.play_queue)
+            )
         ):
             self.play_next()
 
