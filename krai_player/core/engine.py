@@ -101,6 +101,10 @@ class KraiPlaybackEngine(QObject):
         self._event_manager = None
         self._last_media_position_ms = 0
         self._last_media_duration_ms = 0
+        # Monotonic fallback clock for the short startup window when LibVLC
+        # reports 0/-1 even though audio playback has already begun.
+        self._playback_clock_anchor = None
+        self._playback_clock_base_ms = 0
         self._crossfade_timer = QTimer(self)
         self._crossfade_timer.setInterval(20)
         self._crossfade_timer.setTimerType(Qt.TimerType.PreciseTimer)
@@ -586,6 +590,8 @@ class KraiPlaybackEngine(QObject):
         self.current_media_info = media_info or {"file_path": self.current_path, "title": Path(file_path).stem}
         self._last_media_position_ms = 0
         self._last_media_duration_ms = 0
+        self._playback_clock_base_ms = 0
+        self._playback_clock_anchor = time.monotonic()
         self._pending_seek_ms = max(0, int(resume_ms))
         self._pending_start_paused = bool(start_paused)
         if self.current_media_info.get("media_type") == "audio":
@@ -723,6 +729,8 @@ class KraiPlaybackEngine(QObject):
             self.player.set_time(clamped)
             self._last_media_position_ms = clamped
             self._last_media_duration_ms = dur
+            self._playback_clock_base_ms = clamped
+            self._playback_clock_anchor = time.monotonic()
             self.position_changed.emit(clamped, dur)
 
     def seek_relative_ms(self, delta_ms: int):
@@ -925,14 +933,25 @@ class KraiPlaybackEngine(QObject):
             # leaving the UI frozen at 00:00 until the user seeks manually.
             if cur < 0:
                 cur = self._last_media_position_ms
-            elif cur == 0 and self._last_media_position_ms > 0:
-                cur = self._last_media_position_ms
+            elif cur == 0 and (self.current_media_info or {}).get("media_type") == "audio":
+                # During startup some VLC builds keep returning 0 for several
+                # polls. Advance a monotonic fallback so the elapsed label does
+                # not appear frozen until the user manually seeks.
+                if self._playback_clock_anchor is None:
+                    self._playback_clock_anchor = time.monotonic()
+                    self._playback_clock_base_ms = self._last_media_position_ms
+                estimated = self._playback_clock_base_ms + int(
+                    (time.monotonic() - self._playback_clock_anchor) * 1000
+                )
+                cur = max(self._last_media_position_ms, estimated)
 
             if self._pending_seek_ms > 0 and dur > 0:
                 seek_to = min(self._pending_seek_ms, max(0, dur - 2000))
                 self._pending_seek_ms = 0
                 self.player.set_time(seek_to)
                 cur = seek_to
+                self._playback_clock_base_ms = seek_to
+                self._playback_clock_anchor = time.monotonic()
 
             if self._pending_start_paused:
                 self._pending_start_paused = False
@@ -954,9 +973,12 @@ class KraiPlaybackEngine(QObject):
                 # A successful VLC reading refreshes both cached values. If
                 # only one is temporarily unavailable, the fallback above
                 # keeps position/time labels moving rather than resetting.
-                self._last_media_position_ms = max(0, int(cur))
+                self._last_media_position_ms = max(0, min(int(cur), int(dur)))
                 self._last_media_duration_ms = max(0, int(dur))
-                self.position_changed.emit(cur, dur)
+                if (self.current_media_info or {}).get("media_type") == "audio":
+                    self._playback_clock_base_ms = self._last_media_position_ms
+                    self._playback_clock_anchor = time.monotonic()
+                self.position_changed.emit(self._last_media_position_ms, dur)
 
         elif state == self.vlc.State.Paused:
             self._pending_start_paused = False
@@ -965,6 +987,8 @@ class KraiPlaybackEngine(QObject):
                 self._set_audio_spectrum_active(False)
                 self.spectrum_updated.emit([0.015] * 32)
                 self.state_changed.emit("paused")
+            if (self.current_media_info or {}).get("media_type") == "audio":
+                self._playback_clock_anchor = None
 
         elif state == self.vlc.State.Ended:
             if self._crossfade_player is not None:
