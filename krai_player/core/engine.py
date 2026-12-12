@@ -931,12 +931,10 @@ class KraiPlaybackEngine(QObject):
             # VLC can briefly return -1/0 while the audio clock and metadata
             # are initializing. Preserve the last confirmed values instead of
             # leaving the UI frozen at 00:00 until the user seeks manually.
-            if cur < 0:
-                cur = self._last_media_position_ms
-            elif cur == 0 and (self.current_media_info or {}).get("media_type") == "audio":
-                # During startup some VLC builds keep returning 0 for several
-                # polls. Advance a monotonic fallback so the elapsed label does
-                # not appear frozen until the user manually seeks.
+            if cur <= 0 and (self.current_media_info or {}).get("media_type") == "audio":
+                # During startup some VLC builds return either 0 or -1 for
+                # several polls. Advance a monotonic fallback so the elapsed
+                # label never waits for a manual seek to begin updating.
                 if self._playback_clock_anchor is None:
                     self._playback_clock_anchor = time.monotonic()
                     self._playback_clock_base_ms = self._last_media_position_ms
@@ -944,6 +942,8 @@ class KraiPlaybackEngine(QObject):
                     (time.monotonic() - self._playback_clock_anchor) * 1000
                 )
                 cur = max(self._last_media_position_ms, estimated)
+            elif cur < 0:
+                cur = self._last_media_position_ms
 
             if self._pending_seek_ms > 0 and dur > 0:
                 seek_to = min(self._pending_seek_ms, max(0, dur - 2000))
@@ -973,6 +973,8 @@ class KraiPlaybackEngine(QObject):
                 # A successful VLC reading refreshes both cached values. If
                 # only one is temporarily unavailable, the fallback above
                 # keeps position/time labels moving rather than resetting.
+                if (self.current_media_info or {}).get("media_type") == "audio":
+                    cur = max(self._last_media_position_ms, int(cur))
                 self._last_media_position_ms = max(0, min(int(cur), int(dur)))
                 self._last_media_duration_ms = max(0, int(dur))
                 if (self.current_media_info or {}).get("media_type") == "audio":
