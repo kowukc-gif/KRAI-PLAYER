@@ -361,7 +361,7 @@ class FullscreenVideoControls(QFrame):
 
         next_button = QPushButton()
         next_button.setIcon(make_transport_icon("next", 21)); next_button.setIconSize(QSize(21, 21))
-        next_button.setToolTip("Следующий файл"); next_button.clicked.connect(owner.play_next)
+        next_button.clicked.connect(owner.play_next)
         layout.addWidget(next_button)
 
         self.current_label = QLabel("00:00")
