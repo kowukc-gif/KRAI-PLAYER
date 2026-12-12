@@ -5,7 +5,7 @@ import random
 import re
 import sys
 from PySide6.QtCore import Qt, QSize, QTimer, QPropertyAnimation, QEasingCurve, QAbstractNativeEventFilter, QCoreApplication, Signal
-from PySide6.QtGui import QIcon, QPixmap, QKeySequence, QShortcut, QDragEnterEvent, QDropEvent, QCursor
+from PySide6.QtGui import QIcon, QPixmap, QKeySequence, QShortcut, QDragEnterEvent, QDropEvent, QCursor, QFont
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QFrame, QStackedWidget, QLineEdit, QComboBox, QSlider, QProgressBar, QFileDialog,
@@ -1960,28 +1960,45 @@ class KraiMainWindow(QMainWindow):
                 or needle in str(track.get("album", "")).casefold()
                 or needle in str(track.get("file_path", "")).casefold()
             ]
+        # Keep tracks grouped by the source folder they were imported from.
+        # Tracks without folder provenance remain in their original ungrouped section.
+        grouped_tracks = {}
         for track in source_tracks:
-            title = track.get("title") or os.path.splitext(os.path.basename(track.get("file_path", "")))[0]
-            artist = track.get("artist") or "Неизвестный исполнитель"
-            album = track.get("album") or "Без альбома"
-            duration = format_ms(int(track.get("duration_ms", 0) or 0))
-            cover_path = track.get("poster_path") or ""
-            if cover_path and os.path.isfile(cover_path):
-                cover_icon = QIcon(cover_path)
-            elif self.logo_path and os.path.isfile(self.logo_path):
-                # Use the KRAI mark only as a fallback; real embedded/sidecar artwork takes priority.
-                cover_icon = QIcon(self.logo_path)
-            else:
-                cover_icon = QIcon()
+            group_path = track.get("_music_group_path") or ""
+            grouped_tracks.setdefault(group_path, []).append(track)
 
-            it = QListWidgetItem(
-                cover_icon,
-                f"{title}\n{artist}   •   {album}   •   {duration}",
-            )
-            it.setData(Qt.UserRole, track)
-            it.setSizeHint(QSize(0, 84))
-            it.setToolTip(f"{title}\n{artist}\n{album}\n{track.get('file_path', '')}")
-            self.music_list.addItem(it)
+        for group_path, tracks in grouped_tracks.items():
+            if group_path:
+                group_name = tracks[0].get("_music_group_name") or os.path.basename(group_path) or group_path
+                header = QListWidgetItem(f"📁  {group_name}   ·   {len(tracks)} треков")
+                header.setFlags(Qt.ItemIsEnabled)
+                header.setSizeHint(QSize(0, 38))
+                header.setFont(QFont(header.font().family(), header.font().pointSize(), QFont.Bold))
+                header.setToolTip(group_path)
+                self.music_list.addItem(header)
+
+            for track in tracks:
+                title = track.get("title") or os.path.splitext(os.path.basename(track.get("file_path", "")))[0]
+                artist = track.get("artist") or "Неизвестный исполнитель"
+                album = track.get("album") or "Без альбома"
+                duration = format_ms(int(track.get("duration_ms", 0) or 0))
+                cover_path = track.get("poster_path") or ""
+                if cover_path and os.path.isfile(cover_path):
+                    cover_icon = QIcon(cover_path)
+                elif self.logo_path and os.path.isfile(self.logo_path):
+                    # Use the KRAI mark only as a fallback; real embedded/sidecar artwork takes priority.
+                    cover_icon = QIcon(self.logo_path)
+                else:
+                    cover_icon = QIcon()
+
+                it = QListWidgetItem(
+                    cover_icon,
+                    f"{title}\n{artist}   •   {album}   •   {duration}",
+                )
+                it.setData(Qt.UserRole, track)
+                it.setSizeHint(QSize(0, 84))
+                it.setToolTip(f"{title}\n{artist}\n{album}\n{track.get('file_path', '')}")
+                self.music_list.addItem(it)
         self._music_view_dirty = False
         self._sync_music_list_current_track()
 
@@ -2329,28 +2346,35 @@ class KraiMainWindow(QMainWindow):
         for path in paths:
             if os.path.isfile(path):
                 if classify_file(path) == "audio":
-                    audio_paths.append(path)
+                    audio_paths.append((path, "", ""))
             elif os.path.isdir(path):
+                folder_path = os.path.normcase(os.path.abspath(path))
+                folder_name = os.path.basename(os.path.normpath(path)) or path
                 for root, dirs, filenames in os.walk(path):
                     dirs.sort(key=_natural_sort_key)
                     filenames.sort(key=_natural_sort_key)
                     for filename in filenames:
                         full_path = os.path.join(root, filename)
                         if classify_file(full_path) == "audio":
-                            audio_paths.append(full_path)
+                            audio_paths.append((full_path, folder_path, folder_name))
 
         known = {
             os.path.normcase(os.path.abspath(item.get("file_path", "")))
             for item in self._music_playlist_items
         }
         added_count = 0
-        for audio_path in audio_paths:
+        for audio_path, group_path, group_name in audio_paths:
             try:
                 meta = extract_metadata(audio_path)
                 self.db.upsert_media(meta)
-                track = self.db.get_media_by_path(audio_path) or meta
-            except (OSError, ValueError) as exc:
+                track = dict(self.db.get_media_by_path(audio_path) or meta)
+            except (OSError, ValueError):
                 continue
+            if group_path:
+                # This display-only metadata preserves the folder grouping without
+                # changing the database schema or the actual media file.
+                track["_music_group_path"] = group_path
+                track["_music_group_name"] = group_name
             key = os.path.normcase(os.path.abspath(track.get("file_path", audio_path)))
             if key not in known:
                 self._music_playlist_items.append(track)
