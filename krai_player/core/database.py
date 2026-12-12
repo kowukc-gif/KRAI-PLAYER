@@ -91,6 +91,24 @@ class MediaDatabase:
             cur.execute("ALTER TABLE media_items ADD COLUMN modified_at_ns INTEGER DEFAULT 0")
         if "source_folder" not in columns:
             cur.execute("ALTER TABLE media_items ADD COLUMN source_folder TEXT DEFAULT ''")
+
+        # Backfill existing library entries from folders the user already added.
+        # Longest paths are applied first so nested watched folders keep their own label.
+        watched_folders = [
+            os.path.normpath(folder)
+            for folder in self.get_watched_folders()
+        ]
+        for folder in sorted(watched_folders, key=len, reverse=True):
+            prefix = folder + os.sep
+            cur.execute(
+                """
+                UPDATE media_items
+                SET source_folder = ?
+                WHERE source_folder = ''
+                  AND lower(substr(file_path, 1, ?)) = lower(?)
+                """,
+                (folder, len(prefix), prefix),
+            )
         self.conn.commit()
         self._seed_defaults()
 
