@@ -1899,6 +1899,34 @@ class KraiMainWindow(QMainWindow):
             it.setToolTip(f"{title}\n{artist}\n{album}\n{track.get('file_path', '')}")
             self.music_list.addItem(it)
         self._music_view_dirty = False
+        self._sync_music_list_current_track()
+
+    def _sync_music_list_current_track(self):
+        """Keep the visible music-row highlight aligned with the engine's active audio."""
+        if not hasattr(self, "music_list"):
+            return
+
+        current_path = getattr(self.engine, "current_path", "")
+        current_key = (
+            os.path.normcase(os.path.abspath(current_path))
+            if current_path else ""
+        )
+        if current_key:
+            for index in range(self.music_list.count()):
+                row = self.music_list.item(index)
+                track = row.data(Qt.UserRole) or {}
+                track_path = track.get("file_path", "")
+                track_key = (
+                    os.path.normcase(os.path.abspath(track_path))
+                    if track_path else ""
+                )
+                if track_key == current_key:
+                    self.music_list.setCurrentItem(row)
+                    self.music_list.scrollToItem(row, QListWidget.EnsureVisible)
+                    return
+
+        self.music_list.clearSelection()
+        self.music_list.setCurrentItem(None)
 
     def _populate_video_list(self, items: list[dict]):
         self.video_list.clear()
@@ -2357,6 +2385,9 @@ class KraiMainWindow(QMainWindow):
             self.fullscreen_tot_time_lbl.setText(initial_remaining)
         self.music_title_lbl.setText(info.get("title", ""))
         self.music_artist_lbl.setText(info.get("artist", ""))
+        # media_loaded fires for manual playback, automatic next-track changes,
+        # and the crossfade handoff, so all paths update the same highlighted row.
+        self._sync_music_list_current_track()
         self._crossfade_starting = False
         if getattr(self, "fullscreen_title_lbl", None):
             self.fullscreen_title_lbl.setText(info.get("title", "KRAI PLAYER"))
