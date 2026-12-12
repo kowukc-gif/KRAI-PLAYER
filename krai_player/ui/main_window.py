@@ -495,11 +495,26 @@ class FullscreenInputEventFilter(QAbstractNativeEventFilter):
 
         # VLC renders into a native child HWND and can consume Space before Qt shortcuts.
         # Catch it before the child window in both windowed and fullscreen video playback.
-        if message_id in (0x0100, 0x0104) and int(msg.wParam) == 0x20:  # WM_KEYDOWN / WM_SYSKEYDOWN
-            if self._owner._should_capture_video_space():
-                if not (int(msg.lParam) & (1 << 30)):  # Ignore key auto-repeat.
+        if message_id in (0x0100, 0x0104):  # WM_KEYDOWN / WM_SYSKEYDOWN
+            key = int(msg.wParam)
+            if key == 0x20 and self._owner._should_capture_video_space():
+                if not (int(msg.lParam) & (1 << 30)):
                     self._owner.engine.toggle_play_pause()
                 return True, 0
+            if self._owner._should_capture_video_space():
+                ctrl_down = bool(ctypes.windll.user32.GetKeyState(0x11) & 0x8000)
+                if key in (0x21, 0x22):  # PageUp / PageDown
+                    if not (int(msg.lParam) & (1 << 30)):
+                        (self._owner.play_previous if key == 0x21 else self._owner.play_next)()
+                    return True, 0
+                if ctrl_down and key in (0x25, 0x27):  # Ctrl+Left / Ctrl+Right
+                    if not (int(msg.lParam) & (1 << 30)):
+                        (self._owner.play_previous if key == 0x25 else self._owner.play_next)()
+                    return True, 0
+                if key in (0x26, 0x28):  # Up / Down volume
+                    if not (int(msg.lParam) & (1 << 30)):
+                        self._owner.handle_media_key(5 if key == 0x26 else -5)
+                    return True, 0
 
         if message_id != 0x020A:  # WM_MOUSEWHEEL
             return False, 0
@@ -1618,8 +1633,12 @@ class KraiMainWindow(QMainWindow):
         QShortcut(QKeySequence(Qt.Key_Space), self, activated=self._handle_space_shortcut)
         QShortcut(QKeySequence(Qt.Key_Right), self, activated=lambda: self.engine.seek_relative_ms(10000))
         QShortcut(QKeySequence(Qt.Key_Left), self, activated=lambda: self.engine.seek_relative_ms(-10000))
-        QShortcut(QKeySequence(Qt.Key_Up), self, activated=lambda: self.vol_slider.setValue(min(125, self.vol_slider.value() + 5)))
-        QShortcut(QKeySequence(Qt.Key_Down), self, activated=lambda: self.vol_slider.setValue(max(0, self.vol_slider.value() - 5)))
+        QShortcut(QKeySequence(Qt.Key_Up), self, activated=lambda: self.handle_media_key(5))
+        QShortcut(QKeySequence(Qt.Key_Down), self, activated=lambda: self.handle_media_key(-5))
+        QShortcut(QKeySequence("Ctrl+Right"), self, activated=self.play_next)
+        QShortcut(QKeySequence("Ctrl+Left"), self, activated=self.play_previous)
+        QShortcut(QKeySequence(Qt.Key_PageDown), self, activated=self.play_next)
+        QShortcut(QKeySequence(Qt.Key_PageUp), self, activated=self.play_previous)
         QShortcut(QKeySequence("M"), self, activated=self.toggle_mute)
         QShortcut(QKeySequence("F"), self, activated=self.toggle_fullscreen)
         QShortcut(QKeySequence(Qt.Key_Escape), self, activated=self.exit_fullscreen)
@@ -1930,9 +1949,23 @@ class KraiMainWindow(QMainWindow):
     ):
         target_path = os.path.normpath(item["file_path"])
         target_tab = "video" if item.get("media_type") == "video" else "music"
-        if self.engine.current_path and os.path.normcase(os.path.abspath(self.engine.current_path)) == os.path.normcase(os.path.abspath(target_path)):
-            # Keep the active decoder when the user selects the current playing or paused item.
-            # If it has ended, allow reloading the same file (Repeat All with a one-track queue).
+        same_active_file = bool(
+            self.engine.current_path
+            and os.path.normcase(os.path.abspath(self.engine.current_path))
+            == os.path.normcase(os.path.abspath(target_path))
+        )
+        # Install the requested queue before any same-file early return. Otherwise
+        # clicking Play All while its first episode is already open leaves the old
+        # library queue active and the visible series list cannot advance it.
+        if queue is not None:
+            self.play_queue = list(queue)
+        if same_active_file:
+            self.queue_index = next(
+                (i for i, queued in enumerate(self.play_queue)
+                 if os.path.normcase(os.path.abspath(queued.get("file_path", "")))
+                 == os.path.normcase(os.path.abspath(target_path))),
+                -1,
+            )
             engine_state = getattr(self.engine, "_last_state", "")
             if engine_state in ("playing", "paused", "starting_paused"):
                 self.switch_page(target_tab)
@@ -1970,9 +2003,7 @@ class KraiMainWindow(QMainWindow):
         self.switch_page(target_tab, restore_playback=False)
         self._tab_playback_state[target_tab] = None
 
-        if queue is not None:
-            self.play_queue = list(queue)
-        elif not any(os.path.normcase(os.path.abspath(q["file_path"])) == os.path.normcase(os.path.abspath(target_path)) for q in self.play_queue):
+        if queue is None and not any(os.path.normcase(os.path.abspath(q["file_path"])) == os.path.normcase(os.path.abspath(target_path)) for q in self.play_queue):
             self.play_queue = self.db.get_all_media(item.get("media_type"))
         self.queue_index = -1
         for index, queued_item in enumerate(self.play_queue):
