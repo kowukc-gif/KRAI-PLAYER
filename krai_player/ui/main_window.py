@@ -2151,6 +2151,24 @@ class KraiMainWindow(QMainWindow):
             start_paused=not was_playing,
         )
 
+    def _reattach_video_output(self):
+        """Rebind LibVLC after Qt has exposed the video page's native surface."""
+        surface = getattr(self, "video_surface", None)
+        pages = getattr(self, "pages", None)
+        if surface is None or pages is None or pages.currentIndex() != 0:
+            return
+
+        media_info = getattr(self.engine, "current_media_info", {}) or {}
+        if media_info.get("media_type") != "video":
+            return
+
+        try:
+            win_id = int(surface.winId())
+            if win_id:
+                self.engine.set_video_output(win_id)
+        except (RuntimeError, TypeError, ValueError):
+            return
+
     def switch_page(self, key: str, restore_playback: bool = True):
         mapping = {"video": 0, "music": 1, "settings": 2}
         titles = {"video": "Видео", "music": "Музыка", "settings": "Настройки"}
@@ -2178,6 +2196,12 @@ class KraiMainWindow(QMainWindow):
 
         if restore_playback and key in ("video", "music"):
             self._restore_tab_playback_state(key)
+
+        if key == "video":
+            # The video page may have been hidden while Music was active.
+            # Rebind once Qt has exposed its native HWND, then retry after layout settles.
+            QTimer.singleShot(0, self._reattach_video_output)
+            QTimer.singleShot(180, self._reattach_video_output)
 
     def refresh_all_views(self):
         search = self.search_input.text()
