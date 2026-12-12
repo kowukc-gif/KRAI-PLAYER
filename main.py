@@ -8,7 +8,6 @@ import json
 from PySide6.QtWidgets import QApplication
 from krai_player.core.database import get_app_data_dir
 from krai_player.ui.widgets import KraiSplashScreen
-from krai_player.ui.main_window import KraiMainWindow
 
 
 def _read_saved_scale() -> str:
@@ -48,12 +47,12 @@ def _dispatch_forwarded_files(client, window):
 def _forward_to_running_instance(paths: list[str]) -> bool:
     socket = QLocalSocket()
     socket.connectToServer("KRAI_PLAYER_SINGLE_INSTANCE")
-    if not socket.waitForConnected(700):
+    if not socket.waitForConnected(150):
         return False
     payload = json.dumps({"paths": paths}, ensure_ascii=False).encode("utf-8") + b"\n"
     socket.write(payload)
     socket.flush()
-    delivered = socket.waitForBytesWritten(1200)
+    delivered = socket.waitForBytesWritten(400)
     socket.disconnectFromServer()
     return delivered
 
@@ -80,6 +79,9 @@ def main():
     splash.show()
     app.processEvents()
 
+    # Import the heavy UI/media stack only after the splash is visible.
+    from krai_player.ui.main_window import KraiMainWindow
+
     window = KraiMainWindow(logo_path=logo_path, initial_files=initial_files)
 
     instance_server = QLocalServer(app)
@@ -100,7 +102,7 @@ def main():
         window.show()
         splash.finish(window)
 
-    QTimer.singleShot(1150, finish_startup)
+    finish_startup()
     sys.exit(app.exec())
 
 
