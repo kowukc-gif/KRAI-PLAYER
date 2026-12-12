@@ -89,6 +89,8 @@ class MediaDatabase:
         }
         if "modified_at_ns" not in columns:
             cur.execute("ALTER TABLE media_items ADD COLUMN modified_at_ns INTEGER DEFAULT 0")
+        if "source_folder" not in columns:
+            cur.execute("ALTER TABLE media_items ADD COLUMN source_folder TEXT DEFAULT ''")
         self.conn.commit()
         self._seed_defaults()
 
@@ -150,9 +152,9 @@ class MediaDatabase:
         """Return file size and modification time for incremental library scanning."""
         cur = self.conn.execute(
             """
-            SELECT file_path, file_size, modified_at_ns FROM media_items
+            SELECT file_path, file_size, modified_at_ns, source_folder FROM media_items
             UNION ALL
-            SELECT file_path, file_size, modified_at_ns FROM excluded_media
+            SELECT file_path, file_size, modified_at_ns, '' AS source_folder FROM excluded_media
             """
         )
         cache = {}
@@ -161,6 +163,7 @@ class MediaDatabase:
             cache[key] = (
                 int(row["file_size"] or 0),
                 int(row["modified_at_ns"] or 0),
+                os.path.normcase(os.path.abspath(row["source_folder"] or "")) if row["source_folder"] else "",
             )
         return cache
 
@@ -202,7 +205,8 @@ class MediaDatabase:
                     bitrate = CASE WHEN ? > 0 THEN ? ELSE bitrate END,
                     file_size = ?,
                     modified_at_ns = ?,
-                    poster_path = ?
+                    poster_path = ?,
+                    source_folder = CASE WHEN ? != '' THEN ? ELSE source_folder END
                 WHERE id = ?
             """, (
                 item["media_type"],
@@ -216,6 +220,8 @@ class MediaDatabase:
                 item.get("file_size", 0),
                 item.get("modified_at_ns", 0),
                 poster,
+                item.get("source_folder", ""),
+                item.get("source_folder", ""),
                 existing["id"],
             ))
             if commit:
@@ -226,8 +232,8 @@ class MediaDatabase:
                 INSERT INTO media_items (
                     file_path, media_type, title, artist, album,
                     duration_ms, resolution, codec, bitrate, file_size,
-                    modified_at_ns, poster_path, added_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    modified_at_ns, poster_path, source_folder, added_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (
                 norm_path,
                 item["media_type"],
@@ -241,6 +247,7 @@ class MediaDatabase:
                 item.get("file_size", 0),
                 item.get("modified_at_ns", 0),
                 item.get("poster_path", ""),
+                item.get("source_folder", ""),
                 now,
             ))
             if commit:
