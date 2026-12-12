@@ -246,6 +246,9 @@ class KraiPlaybackEngine(QObject):
         self.player = incoming
         self.current_path = target_path
         self.current_media_info = target_info
+        self._last_media_position_ms = 0
+        self._last_media_duration_ms = 0
+        self._reset_position_fallback_clock(0)
         self._pending_seek_ms = 0
         self._pending_start_paused = False
         self._reset_crossfade_state()
@@ -553,6 +556,9 @@ class KraiPlaybackEngine(QObject):
             self._attach_end_event()
             self.current_path = self._crossfade_target_path
             self.current_media_info = self._crossfade_target_info
+            self._last_media_position_ms = 0
+            self._last_media_duration_ms = 0
+            self._reset_position_fallback_clock(0)
             self._pending_seek_ms = 0
             self._pending_start_paused = False
             self._reset_crossfade_state()
