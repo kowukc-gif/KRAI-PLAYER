@@ -813,6 +813,8 @@ class KraiMainWindow(QMainWindow):
         # shared transport bar is reserved for the Music page.
         self.video_seek_panel = QFrame()
         self.video_seek_panel.setObjectName("VideoSeekBar")
+        # Keep this control panel in the native sibling stack above LibVLC.
+        self.video_seek_panel.setAttribute(Qt.WA_NativeWindow, True)
         self.video_seek_panel.setFixedHeight(42)
         self.video_seek_panel.setStyleSheet("""
             QFrame#VideoSeekBar {
@@ -888,6 +890,7 @@ class KraiMainWindow(QMainWindow):
 
         tools = QFrame()
         tools.setProperty("class", "GlassPanel")
+        tools.setAttribute(Qt.WA_NativeWindow, True)
         tl = QHBoxLayout(tools)
         self.video_meta_lbl = QLabel("Видео не выбрано")
         tl.addWidget(self.video_meta_lbl, 1)
@@ -937,6 +940,7 @@ class KraiMainWindow(QMainWindow):
 
         library_panel = QFrame()
         library_panel.setProperty("class", "GlassPanel")
+        library_panel.setAttribute(Qt.WA_NativeWindow, True)
         library_layout = QVBoxLayout(library_panel)
         library_layout.setContentsMargins(10, 8, 10, 10)
         library_layout.setSpacing(6)
@@ -1010,6 +1014,7 @@ class KraiMainWindow(QMainWindow):
 
         queue_panel = QFrame()
         queue_panel.setProperty("class", "GlassPanel")
+        queue_panel.setAttribute(Qt.WA_NativeWindow, True)
         queue_layout = QVBoxLayout(queue_panel)
         queue_layout.setContentsMargins(10, 8, 10, 10)
         queue_layout.setSpacing(6)
@@ -2170,6 +2175,41 @@ class KraiMainWindow(QMainWindow):
             start_paused=not was_playing,
         )
 
+    def _apply_video_surface_clipping(self):
+        """Keep LibVLC's native HWND clipped to its Qt sibling panels on Windows."""
+        if sys.platform != "win32":
+            return
+        surface = getattr(self, "video_surface", None)
+        page = getattr(self, "_video_page", None)
+        if surface is None or page is None:
+            return
+        try:
+            user32 = ctypes.windll.user32
+            get_style = user32.GetWindowLongW
+            set_style = user32.SetWindowLongW
+            get_style.argtypes = [ctypes.c_void_p, ctypes.c_int]
+            get_style.restype = ctypes.c_long
+            set_style.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_long]
+            set_style.restype = ctypes.c_long
+            # WS_CLIPCHILDREN prevents the page background from painting over
+            # child HWNDs; WS_CLIPSIBLINGS clips the VLC surface against the
+            # native control/list panels that share its parent.
+            for widget, flag in (
+                (page, 0x02000000),       # WS_CLIPCHILDREN
+                (surface, 0x04000000),    # WS_CLIPSIBLINGS
+            ):
+                hwnd = int(widget.winId())
+                style = int(get_style(hwnd, -16))  # GWL_STYLE
+                if not (style & flag):
+                    set_style(hwnd, -16, style | flag)
+                user32.SetWindowPos(
+                    hwnd, None, 0, 0, 0, 0,
+                    0x0001 | 0x0002 | 0x0004 | 0x0020,  # FRAMECHANGED, no move/size/z-order/activate
+                )
+        except (AttributeError, OSError, TypeError, ValueError):
+            # Rendering must continue even if a Windows build disallows a style update.
+            return
+
     def _reattach_video_output(self):
         """Rebind LibVLC to the currently exposed native video surface."""
         surface = getattr(self, "video_surface", None)
@@ -2192,6 +2232,7 @@ class KraiMainWindow(QMainWindow):
             surface.setAttribute(Qt.WA_NativeWindow, True)
             surface.raise_()
             win_id = int(surface.winId())
+            self._apply_video_surface_clipping()
             if win_id:
                 self.engine.set_video_output(win_id)
                 surface.raise_()
@@ -3233,6 +3274,7 @@ class KraiMainWindow(QMainWindow):
         if not self._is_fullscreen or not self.video_surface:
             return
         self.video_surface.winId()
+        self._apply_video_surface_clipping()
         self.video_surface.raise_()
         self.engine.set_video_output(int(self.video_surface.winId()))
         self.video_surface.raise_()
