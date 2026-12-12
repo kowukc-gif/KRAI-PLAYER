@@ -377,14 +377,18 @@ class KraiPlaybackEngine(QObject):
             old_curve = new_curve = progress
 
         # LibVLC software volume is defined on a 0..100 percent scale.
-        # Clamp every gain and avoid repeating identical API calls on adjacent ticks.
+        # Clamp every gain and normalize the pair so their sum never exceeds the
+        # user's master level. This avoids peak overload when both decoded tracks
+        # contain loud/transient samples at the same time.
         base_volume = max(0, min(100, int(self._volume)))
-        old_level = max(0, min(100, int(round(
-            base_volume * math.cos(old_curve * math.pi / 2)
-        ))))
-        new_level = max(0, min(100, int(round(
-            base_volume * math.sin(new_curve * math.pi / 2)
-        ))))
+        old_gain = math.cos(old_curve * math.pi / 2)
+        new_gain = math.sin(new_curve * math.pi / 2)
+        gain_sum = old_gain + new_gain
+        if gain_sum > 0.0:
+            old_gain /= gain_sum
+            new_gain /= gain_sum
+        old_level = max(0, min(100, int(round(base_volume * old_gain))))
+        new_level = max(0, min(100, int(round(base_volume * new_gain))))
 
         if self.player is not None and old_level != self._crossfade_last_old_volume:
             result = self.player.audio_set_volume(old_level)
