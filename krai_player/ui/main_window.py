@@ -255,7 +255,7 @@ class FullscreenWindow(QWidget):
     BOTTOM_HOTZONE = 180
     HIDE_DELAY_MS = 2200
 
-    def __init__(self, exit_callback, volume_callback=None, parent=None):
+    def __init__(self, exit_callback, volume_callback=None, parent=None, show_now_playing=False):
         super().__init__(parent, Qt.Window)
         self._exit_callback = exit_callback
         self._volume_callback = volume_callback
@@ -359,7 +359,8 @@ class FullscreenWindow(QWidget):
         self._volume_osd_animation.finished.connect(self._on_volume_osd_animation_finished)
         self._volume_osd_hiding = False
         self._volume_osd.hide()
-        self._build_now_playing_overlay()
+        if show_now_playing:
+            self._build_now_playing_overlay()
 
     def _build_now_playing_overlay(self):
         """Keep the current audio title visible even while transport controls are hidden."""
@@ -3202,7 +3203,9 @@ class KraiMainWindow(QMainWindow):
             return
 
         self._visualizer_layout.removeWidget(self.visualizer)
-        self._visualizer_fullscreen_window = FullscreenWindow(self.exit_visualizer_fullscreen, self.handle_media_key)
+        self._visualizer_fullscreen_window = FullscreenWindow(
+            self.exit_visualizer_fullscreen, self.handle_media_key, show_now_playing=True
+        )
         self._visualizer_fullscreen_window.CONTROLS_HEIGHT = 196
         self._visualizer_fullscreen_window.setWindowTitle("KRAI PLAYER — Визуализатор")
         self._visualizer_fullscreen_window.setWindowFlag(Qt.FramelessWindowHint, True)
