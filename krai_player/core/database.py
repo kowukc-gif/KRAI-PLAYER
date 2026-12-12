@@ -40,6 +40,7 @@ class MediaDatabase:
             codec TEXT DEFAULT '',
             bitrate INTEGER DEFAULT 0,
             file_size INTEGER DEFAULT 0,
+            modified_at_ns INTEGER DEFAULT 0,
             poster_path TEXT DEFAULT '',
             last_position_ms INTEGER DEFAULT 0,
             play_count INTEGER DEFAULT 0,
@@ -75,6 +76,11 @@ class MediaDatabase:
             value TEXT NOT NULL
         );
         """)
+        columns = {
+            row["name"] for row in cur.execute("PRAGMA table_info(media_items)").fetchall()
+        }
+        if "modified_at_ns" not in columns:
+            cur.execute("ALTER TABLE media_items ADD COLUMN modified_at_ns INTEGER DEFAULT 0")
         self.conn.commit()
         self._seed_defaults()
 
@@ -132,7 +138,21 @@ class MediaDatabase:
         return [r["folder_path"] for r in cur.fetchall()]
 
     # --- Media Items ---
-    def upsert_media(self, item: dict) -> int:
+    def get_scan_cache(self) -> dict[str, tuple[int, int]]:
+        """Return file size and modification time for incremental library scanning."""
+        cur = self.conn.execute(
+            "SELECT file_path, file_size, modified_at_ns FROM media_items"
+        )
+        cache = {}
+        for row in cur.fetchall():
+            key = os.path.normcase(os.path.abspath(row["file_path"]))
+            cache[key] = (
+                int(row["file_size"] or 0),
+                int(row["modified_at_ns"] or 0),
+            )
+        return cache
+
+    def upsert_media(self, item: dict, commit: bool = True) -> int:
         norm_path = os.path.normpath(item["file_path"])
         now = time.time()
         cur = self.conn.cursor()
@@ -151,6 +171,7 @@ class MediaDatabase:
                     codec = CASE WHEN ? != '' THEN ? ELSE codec END,
                     bitrate = CASE WHEN ? > 0 THEN ? ELSE bitrate END,
                     file_size = ?,
+                    modified_at_ns = ?,
                     poster_path = ?
                 WHERE id = ?
             """, (
@@ -163,18 +184,20 @@ class MediaDatabase:
                 item.get("codec", ""), item.get("codec", ""),
                 item.get("bitrate", 0), item.get("bitrate", 0),
                 item.get("file_size", 0),
+                item.get("modified_at_ns", 0),
                 poster,
                 existing["id"],
             ))
-            self.conn.commit()
+            if commit:
+                self.conn.commit()
             return existing["id"]
         else:
             cur.execute("""
                 INSERT INTO media_items (
                     file_path, media_type, title, artist, album,
                     duration_ms, resolution, codec, bitrate, file_size,
-                    poster_path, added_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    modified_at_ns, poster_path, added_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (
                 norm_path,
                 item["media_type"],
@@ -186,11 +209,25 @@ class MediaDatabase:
                 item.get("codec", ""),
                 item.get("bitrate", 0),
                 item.get("file_size", 0),
+                item.get("modified_at_ns", 0),
                 item.get("poster_path", ""),
                 now,
             ))
-            self.conn.commit()
+            if commit:
+                self.conn.commit()
             return cur.lastrowid
+
+    def upsert_media_batch(self, items: list[dict]):
+        """Persist a group of scanned files in one SQLite transaction."""
+        if not items:
+            return
+        try:
+            for item in items:
+                self.upsert_media(item, commit=False)
+            self.conn.commit()
+        except Exception:
+            self.conn.rollback()
+            raise
 
     def get_media_by_path(self, file_path: str) -> dict | None:
         norm_path = os.path.normpath(file_path)
