@@ -198,6 +198,41 @@ class VideoSurface(QWidget):
         super().keyPressEvent(event)
 
 
+def _style_chrome_volume_slider(slider: QSlider):
+    """Metallic capsule groove and silver circular thumb for the volume control."""
+    slider.setObjectName("ChromeVolumeSlider")
+    slider.setCursor(Qt.PointingHandCursor)
+    slider.setStyleSheet("""
+        QSlider#ChromeVolumeSlider::groove:horizontal {
+            height: 8px;
+            background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                stop:0 #101519, stop:0.22 #56616A, stop:0.55 #242B31, stop:1 #090C0F);
+            border: 1px solid #AEB8BF;
+            border-top: 1px solid #F4F7F9;
+            border-radius: 5px;
+        }
+        QSlider#ChromeVolumeSlider::sub-page:horizontal {
+            background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                stop:0 #F7F9FA, stop:0.36 #B7C0C6, stop:1 #68747C);
+            border-radius: 4px;
+        }
+        QSlider#ChromeVolumeSlider::add-page:horizontal {
+            background: transparent;
+            border-radius: 4px;
+        }
+        QSlider#ChromeVolumeSlider::handle:horizontal {
+            width: 18px; height: 18px; margin: -7px 0; border-radius: 9px;
+            background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                stop:0 #FFFFFF, stop:0.18 #B9C2C8, stop:0.48 #59636B,
+                stop:0.72 #E7ECEF, stop:1 #707C84);
+            border: 1px solid #F8FAFB;
+        }
+        QSlider#ChromeVolumeSlider::handle:horizontal:hover {
+            border: 1px solid #FFFFFF;
+        }
+    """)
+
+
 class FullscreenWindow(QWidget):
     """Fullscreen video host with an auto-hidden, mouse-triggered control overlay."""
 
@@ -1358,16 +1393,17 @@ class KraiMainWindow(QMainWindow):
         self.vol_slider = QSlider(Qt.Horizontal)
         self.vol_slider.setRange(0, 125)
         self.vol_slider.setFixedWidth(110)
+        _style_chrome_volume_slider(self.vol_slider)
         self.vol_slider.valueChanged.connect(self.on_volume_changed)
         vol.addWidget(self.vol_slider)
 
         self.vol_lbl = QLabel("80%")
         vol.addWidget(self.vol_lbl)
 
-        self.mini_mode_btn = QPushButton("MINI")
+        self.mini_mode_btn = PremiumIconButton("mini")
         self.mini_mode_btn.setProperty("class", "TransportBtn")
-        self.mini_mode_btn.setFixedSize(54, 42)
-        self.mini_mode_btn.setToolTip("Компактный режим Winamp")
+        self.mini_mode_btn.setFixedSize(44, 44)
+        self.mini_mode_btn.setToolTip("Переключить компактный режим")
         self.mini_mode_btn.clicked.connect(self.toggle_mini_mode)
         vol.addWidget(self.mini_mode_btn)
 
@@ -1395,7 +1431,7 @@ class KraiMainWindow(QMainWindow):
 
             self.transport_bar.setFixedHeight(78)
             self.transport_bar.layout().setContentsMargins(9, 7, 9, 7)
-            self.mini_mode_btn.setText("↗")
+            self.mini_mode_btn.set_icon_name("restore")
             self.mini_mode_btn.setToolTip("Вернуть полный режим")
             self.setMinimumSize(390, 108)
             self.setMaximumSize(16777215, 16777215)
@@ -1419,7 +1455,7 @@ class KraiMainWindow(QMainWindow):
 
         self.transport_bar.setFixedHeight(92)
         self.transport_bar.layout().setContentsMargins(20, 10, 20, 10)
-        self.mini_mode_btn.setText("MINI")
+        self.mini_mode_btn.set_icon_name("mini")
         self.mini_mode_btn.setToolTip("Компактный режим Winamp")
         self.setMinimumSize(
             self._normal_minimum_size or QSize(0, 0)
@@ -1531,23 +1567,97 @@ class KraiMainWindow(QMainWindow):
             }
         """)
         layout = QVBoxLayout(panel)
-        layout.setContentsMargins(30, 15, 30, 15)
-        layout.setSpacing(10)
+        layout.setContentsMargins(26, 9, 26, 10)
+        layout.setSpacing(7)
+
         header = QHBoxLayout()
         title = QLabel("KRAI  /  VISUAL EXPERIENCE")
         title.setStyleSheet("font-size: 11px; font-weight: 900; letter-spacing: 1.6px; color: #F7FAFC;")
-        header.addWidget(title)
-        header.addStretch()
-        hint = QLabel("ВЫБЕРИТЕ ОФОРМЛЕНИЕ  •  DOUBLE CLICK / ESC — ВЫХОД")
+        header.addWidget(title, 1)
+        hint = QLabel("DOUBLE CLICK / ESC — ВЫХОД")
         hint.setStyleSheet("font-size: 9px; font-weight: 700; color: #AEBBC6;")
         header.addWidget(hint)
+
+        self.visualizer_fullscreen_mini_btn = PremiumIconButton("mini")
+        self.visualizer_fullscreen_mini_btn.setProperty("class", "TransportBtn")
+        self.visualizer_fullscreen_mini_btn.setFixedSize(44, 44)
+        self.visualizer_fullscreen_mini_btn.setToolTip("Перейти в компактный режим")
+        self.visualizer_fullscreen_mini_btn.clicked.connect(self._visualizer_fullscreen_to_mini)
+        header.addWidget(self.visualizer_fullscreen_mini_btn)
+
+        self.visualizer_fullscreen_exit_btn = PremiumIconButton("fullscreen-exit")
+        self.visualizer_fullscreen_exit_btn.setProperty("class", "TransportBtn")
+        self.visualizer_fullscreen_exit_btn.setFixedSize(44, 44)
+        self.visualizer_fullscreen_exit_btn.setToolTip("Выйти из полноэкранного режима")
+        self.visualizer_fullscreen_exit_btn.clicked.connect(self.exit_visualizer_fullscreen)
+        header.addWidget(self.visualizer_fullscreen_exit_btn)
         layout.addLayout(header)
+
         modes = QHBoxLayout()
         modes.addStretch()
         self._visualizer_fullscreen_style_selector = self._create_visualizer_style_selector(large=True)
         modes.addWidget(self._visualizer_fullscreen_style_selector)
         modes.addStretch()
         layout.addLayout(modes)
+
+        transport = QHBoxLayout()
+        transport.setSpacing(10)
+        transport.addStretch()
+
+        self.visualizer_fullscreen_previous_btn = PremiumIconButton("previous")
+        self.visualizer_fullscreen_previous_btn.setProperty("class", "TransportBtn")
+        self.visualizer_fullscreen_previous_btn.setFixedSize(50, 50)
+        self.visualizer_fullscreen_previous_btn.setToolTip("Предыдущий трек")
+        self.visualizer_fullscreen_previous_btn.clicked.connect(self.play_previous)
+        transport.addWidget(self.visualizer_fullscreen_previous_btn)
+
+        self.visualizer_fullscreen_play_pause_btn = PremiumIconButton(self.play_pause_btn.icon_name)
+        self.visualizer_fullscreen_play_pause_btn.setProperty("class", "PlayHeroBtn")
+        self.visualizer_fullscreen_play_pause_btn.setFixedSize(60, 60)
+        self.visualizer_fullscreen_play_pause_btn.setToolTip("Пауза / Продолжить")
+        self.visualizer_fullscreen_play_pause_btn.clicked.connect(self.engine.toggle_play_pause)
+        transport.addWidget(self.visualizer_fullscreen_play_pause_btn)
+
+        self.visualizer_fullscreen_next_btn = PremiumIconButton("next")
+        self.visualizer_fullscreen_next_btn.setProperty("class", "TransportBtn")
+        self.visualizer_fullscreen_next_btn.setFixedSize(50, 50)
+        self.visualizer_fullscreen_next_btn.setToolTip("Следующий трек")
+        self.visualizer_fullscreen_next_btn.clicked.connect(self.play_next)
+        transport.addWidget(self.visualizer_fullscreen_next_btn)
+
+        self.visualizer_fullscreen_repeat_btn = PremiumIconButton(self.repeat_btn.icon_name)
+        self.visualizer_fullscreen_repeat_btn.setProperty("class", "TransportBtn")
+        self.visualizer_fullscreen_repeat_btn.setFixedSize(50, 50)
+        self.visualizer_fullscreen_repeat_btn.setCheckable(True)
+        self.visualizer_fullscreen_repeat_btn.setChecked(self.repeat_mode != "off")
+        self.visualizer_fullscreen_repeat_btn.setToolTip(self.repeat_btn.toolTip())
+        self.visualizer_fullscreen_repeat_btn.clicked.connect(self.cycle_repeat_mode)
+        transport.addWidget(self.visualizer_fullscreen_repeat_btn)
+
+        transport.addStretch()
+
+        self.visualizer_fullscreen_mute_btn = PremiumIconButton(self.mute_btn.icon_name)
+        self.visualizer_fullscreen_mute_btn.setProperty("class", "TransportBtn")
+        self.visualizer_fullscreen_mute_btn.setFixedSize(50, 50)
+        self.visualizer_fullscreen_mute_btn.setToolTip("Включить / выключить звук")
+        self.visualizer_fullscreen_mute_btn.clicked.connect(self.toggle_mute)
+        transport.addWidget(self.visualizer_fullscreen_mute_btn)
+
+        self.visualizer_fullscreen_vol_slider = QSlider(Qt.Horizontal)
+        self.visualizer_fullscreen_vol_slider.setRange(0, 125)
+        self.visualizer_fullscreen_vol_slider.setFixedWidth(150)
+        _style_chrome_volume_slider(self.visualizer_fullscreen_vol_slider)
+        self.visualizer_fullscreen_vol_slider.valueChanged.connect(self.on_volume_changed)
+        transport.addWidget(self.visualizer_fullscreen_vol_slider)
+
+        self.visualizer_fullscreen_vol_lbl = QLabel(f"{self.vol_slider.value()}%")
+        self.visualizer_fullscreen_vol_lbl.setMinimumWidth(38)
+        transport.addWidget(self.visualizer_fullscreen_vol_lbl)
+        layout.addLayout(transport)
+
+        self.visualizer_fullscreen_vol_slider.blockSignals(True)
+        self.visualizer_fullscreen_vol_slider.setValue(self.vol_slider.value())
+        self.visualizer_fullscreen_vol_slider.blockSignals(False)
         self._sync_visualizer_style_buttons()
         return panel
 
@@ -1604,6 +1714,13 @@ class KraiMainWindow(QMainWindow):
         more_btn.setToolTip("Настройки видео, аудиодорожки и субтитры")
         more_btn.clicked.connect(lambda: self.show_video_context_menu(QCursor.pos()))
         header.addWidget(more_btn)
+
+        mini_btn = PremiumIconButton("mini")
+        mini_btn.setProperty("class", "TransportBtn")
+        mini_btn.setFixedSize(44, 44)
+        mini_btn.setToolTip("Перейти в компактный режим")
+        mini_btn.clicked.connect(self._video_fullscreen_to_mini)
+        header.addWidget(mini_btn)
 
         exit_btn = PremiumIconButton("fullscreen-exit")
         exit_btn.setProperty("class", "TransportBtn")
@@ -1669,6 +1786,7 @@ class KraiMainWindow(QMainWindow):
         self.fullscreen_vol_slider = QSlider(Qt.Horizontal)
         self.fullscreen_vol_slider.setRange(0, 125)
         self.fullscreen_vol_slider.setFixedWidth(126)
+        _style_chrome_volume_slider(self.fullscreen_vol_slider)
         self.fullscreen_vol_slider.valueChanged.connect(self.on_volume_changed)
         transport.addWidget(self.fullscreen_vol_slider)
 
@@ -2422,6 +2540,8 @@ class KraiMainWindow(QMainWindow):
         self.play_pause_btn.set_icon_name(icon)
         if getattr(self, "fullscreen_play_pause_btn", None):
             self.fullscreen_play_pause_btn.set_icon_name(icon)
+        if getattr(self, "visualizer_fullscreen_play_pause_btn", None):
+            self.visualizer_fullscreen_play_pause_btn.set_icon_name(icon)
         if state in ("paused", "ended"):
             self.save_current_progress()
         if state == "ended" and not self.engine.crossfade_active:
@@ -2538,6 +2658,8 @@ class KraiMainWindow(QMainWindow):
         self.mute_btn.set_icon_name(icon)
         if getattr(self, "fullscreen_mute_btn", None):
             self.fullscreen_mute_btn.set_icon_name(icon)
+        if getattr(self, "visualizer_fullscreen_mute_btn", None):
+            self.visualizer_fullscreen_mute_btn.set_icon_name(icon)
 
     def handle_media_key(self, command):
         if command == "toggle":
@@ -2578,6 +2700,12 @@ class KraiMainWindow(QMainWindow):
                 self.fullscreen_vol_slider.setValue(val)
                 self.fullscreen_vol_slider.blockSignals(False)
             self.fullscreen_vol_lbl.setText(f"{val}%")
+        if getattr(self, "visualizer_fullscreen_vol_slider", None):
+            if self.visualizer_fullscreen_vol_slider.value() != val:
+                self.visualizer_fullscreen_vol_slider.blockSignals(True)
+                self.visualizer_fullscreen_vol_slider.setValue(val)
+                self.visualizer_fullscreen_vol_slider.blockSignals(False)
+            self.visualizer_fullscreen_vol_lbl.setText(f"{val}%")
         self.db.set_setting("volume", str(val))
 
     def toggle_mute(self):
@@ -2600,6 +2728,10 @@ class KraiMainWindow(QMainWindow):
             self.fullscreen_repeat_btn.set_icon_name(icon)
             self.fullscreen_repeat_btn.setChecked(self.repeat_mode != "off")
             self.fullscreen_repeat_btn.setToolTip(description.get(self.repeat_mode, "Режим повтора"))
+        if getattr(self, "visualizer_fullscreen_repeat_btn", None):
+            self.visualizer_fullscreen_repeat_btn.set_icon_name(icon)
+            self.visualizer_fullscreen_repeat_btn.setChecked(self.repeat_mode != "off")
+            self.visualizer_fullscreen_repeat_btn.setToolTip(description.get(self.repeat_mode, "Режим повтора"))
 
     def cycle_repeat_mode(self):
         order = ["off", "all", "one"]
@@ -2706,6 +2838,16 @@ class KraiMainWindow(QMainWindow):
         if path and self.engine.add_subtitle_file(path):
             NeonToast(self, f"Субтитры подключены: {os.path.basename(path)}")
 
+    def _video_fullscreen_to_mini(self):
+        if self._is_fullscreen:
+            self.exit_fullscreen()
+        self.toggle_mini_mode()
+
+    def _visualizer_fullscreen_to_mini(self):
+        if getattr(self, "_visualizer_fullscreen", False):
+            self.exit_visualizer_fullscreen()
+        self.toggle_mini_mode()
+
     def toggle_fullscreen(self):
         if self._is_fullscreen:
             self.exit_fullscreen()
@@ -2784,6 +2926,7 @@ class KraiMainWindow(QMainWindow):
 
         self._visualizer_layout.removeWidget(self.visualizer)
         self._visualizer_fullscreen_window = FullscreenWindow(self.exit_visualizer_fullscreen, self.handle_media_key)
+        self._visualizer_fullscreen_window.CONTROLS_HEIGHT = 196
         self._visualizer_fullscreen_window.setWindowTitle("KRAI PLAYER — Визуализатор")
         self._visualizer_fullscreen_window.setWindowFlag(Qt.FramelessWindowHint, True)
         self._visualizer_fullscreen_window.setStyleSheet("background-color: #080A10;")

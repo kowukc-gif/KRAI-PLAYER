@@ -27,12 +27,15 @@ def format_ms(ms: int) -> str:
 
 
 class PremiumIconButton(QPushButton):
-    """Minimal vector transport glyphs painted over the translucent metallic button."""
+    """Circular machined-chrome control with a double silver rim and raised glyph."""
 
     def __init__(self, icon_name: str, parent=None):
         super().__init__("", parent)
         self.icon_name = icon_name
         self.setCursor(Qt.PointingHandCursor)
+        self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.NoFocus)
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
 
     def set_icon_name(self, icon_name: str):
         if self.icon_name != icon_name:
@@ -40,157 +43,382 @@ class PremiumIconButton(QPushButton):
             self.update()
 
     def paintEvent(self, event):
-        super().paintEvent(event)
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
-        cx, cy = self.rect().center().x(), self.rect().center().y()
-        scale = max(7.0, min(self.width(), self.height()) * 0.255)
-        color = QColor("#F3F7FA" if self.isEnabled() else "#7D8994")
-        pen = QPen(color, max(1.6, scale * 0.105), Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
-        painter.setPen(pen)
-        painter.setBrush(color)
+        painter.setRenderHint(QPainter.TextAntialiasing)
+        side = float(min(self.width(), self.height()))
+        if side < 8:
+            painter.end()
+            return
+
+        cx, cy = self.width() / 2.0, self.height() / 2.0
+        pressed = self.isDown()
+        hovered = self.underMouse()
+        checked = self.isCheckable() and self.isChecked()
+        dim = 1.0 if self.isEnabled() else 0.44
+        outer_r = side * 0.455
+        outer = QRectF(cx - outer_r, cy - outer_r, outer_r * 2, outer_r * 2)
+
+        # Floating shadow and optional cold glow.
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(0, 0, 0, int(190 * dim)))
+        painter.drawEllipse(outer.translated(0, side * 0.035))
+        if hovered or checked:
+            painter.setBrush(Qt.NoBrush)
+            painter.setPen(QPen(QColor(235, 243, 248, 54 if hovered else 42),
+                                max(1.0, side * 0.045)))
+            painter.drawEllipse(outer.adjusted(-side * 0.018, -side * 0.018,
+                                               side * 0.018, side * 0.018))
+
+        # First chrome edge.
+        rim = QLinearGradient(0, outer.top(), 0, outer.bottom())
+        for stop, color in (
+            (0.00, "#FAFCFD"), (0.09, "#7E8991"), (0.19, "#242B30"),
+            (0.31, "#E2E8EC"), (0.48, "#66717A"), (0.63, "#F5F8F9"),
+            (0.80, "#2F373D"), (0.94, "#DDE3E7"), (1.00, "#5B656D")
+        ):
+            rim.setColorAt(stop, QColor(color))
+        painter.setBrush(QBrush(rim))
+        painter.setPen(QPen(QColor(245, 249, 251, int(220 * dim)),
+                            max(0.8, side * 0.012)))
+        painter.drawEllipse(outer)
+
+        # Dark channel between the two polished lips.
+        groove = outer.adjusted(side * 0.047, side * 0.047,
+                                -side * 0.047, -side * 0.047)
+        groove_grad = QLinearGradient(0, groove.top(), 0, groove.bottom())
+        groove_grad.setColorAt(0.0, QColor("#0F1317"))
+        groove_grad.setColorAt(0.34, QColor("#515B63"))
+        groove_grad.setColorAt(0.58, QColor("#090D10"))
+        groove_grad.setColorAt(1.0, QColor("#404A52"))
+        painter.setBrush(QBrush(groove_grad))
+        painter.setPen(QPen(QColor(5, 8, 10, int(230 * dim)),
+                            max(0.7, side * 0.009)))
+        painter.drawEllipse(groove)
+
+        # Second, raised chrome edge.
+        inner = outer.adjusted(side * 0.082, side * 0.082,
+                               -side * 0.082, -side * 0.082)
+        inner_grad = QLinearGradient(0, inner.top(), 0, inner.bottom())
+        for stop, color in (
+            (0.0, "#F8FAFB"), (0.18, "#646F77"), (0.42, "#E0E6EA"),
+            (0.66, "#3E474E"), (0.88, "#E8EDF0"), (1.0, "#4D575F")
+        ):
+            inner_grad.setColorAt(stop, QColor(color))
+        painter.setBrush(QBrush(inner_grad))
+        painter.setPen(QPen(QColor(231, 237, 241, int(220 * dim)),
+                            max(0.65, side * 0.010)))
+        painter.drawEllipse(inner)
+
+        # Radially shaded, brushed dark-steel center.
+        face = inner.adjusted(side * 0.050, side * 0.050,
+                              -side * 0.050, -side * 0.050)
+        if pressed:
+            face.translate(0, side * 0.012)
+        face_grad = QRadialGradient(QPointF(cx - side * 0.10,
+                                             cy - side * 0.13 + (side * 0.012 if pressed else 0)),
+                                    side * 0.53)
+        face_grad.setColorAt(0.0, QColor("#535B61" if not pressed else "#3A4147"))
+        face_grad.setColorAt(0.40, QColor("#272D32"))
+        face_grad.setColorAt(0.76, QColor("#14191D"))
+        face_grad.setColorAt(1.0, QColor("#070A0D"))
+        painter.setBrush(QBrush(face_grad))
+        painter.setPen(QPen(QColor(5, 8, 10, int(235 * dim)),
+                            max(0.6, side * 0.010)))
+        painter.drawEllipse(face)
+
+        # Fine radial brushing, clipped to the center disc.
+        painter.save()
+        clip = QPainterPath()
+        clip.addEllipse(face)
+        painter.setClipPath(clip)
+        ray_radius = face.width() * 0.49
+        for index in range(84):
+            angle = math.tau * index / 84.0
+            painter.setPen(QPen(QColor(219, 228, 234,
+                                       int((10 + (index % 5) * 3) * dim)),
+                                max(0.30, side * 0.006)))
+            start = QPointF(cx, cy + (side * 0.012 if pressed else 0))
+            finish = QPointF(cx + math.cos(angle) * ray_radius,
+                             start.y() + math.sin(angle) * ray_radius)
+            painter.drawLine(start, finish)
+        painter.restore()
+
+        painter.setBrush(Qt.NoBrush)
+        painter.setPen(QPen(QColor(255, 255, 255, int(76 * dim)),
+                            max(0.55, side * 0.008)))
+        painter.drawEllipse(outer.adjusted(side * 0.025, side * 0.025,
+                                           -side * 0.025, -side * 0.025))
+        painter.setPen(QPen(QColor(3, 6, 8, int(215 * dim)),
+                            max(0.55, side * 0.008)))
+        painter.drawEllipse(face.adjusted(-side * 0.012, -side * 0.012,
+                                          side * 0.012, side * 0.012))
+
+        # Embossed silver pictograms.
+        scale = side * 0.285
+        glyph_gradient = QLinearGradient(0, cy - scale, 0, cy + scale)
+        glyph_gradient.setColorAt(0.0, QColor("#FFFFFF"))
+        glyph_gradient.setColorAt(0.34, QColor("#E1E7EB"))
+        glyph_gradient.setColorAt(0.70, QColor("#9BA6AE"))
+        glyph_gradient.setColorAt(1.0, QColor("#F6F9FA"))
+        glyph_brush = QBrush(glyph_gradient)
+        glyph_pen = QPen(glyph_brush, max(1.0, scale * 0.13),
+                         Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+
+        def path_from(points, close=True):
+            path = QPainterPath()
+            if points:
+                path.moveTo(points[0])
+                for point in points[1:]:
+                    path.lineTo(point)
+                if close:
+                    path.closeSubpath()
+            return path
+
+        def fill_glyph(path):
+            painter.save()
+            painter.translate(side * 0.012, side * 0.020)
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor(0, 0, 0, int(190 * dim)))
+            painter.drawPath(path)
+            painter.restore()
+            painter.setBrush(glyph_brush)
+            painter.setPen(QPen(QColor(14, 19, 23, int(230 * dim)),
+                                max(0.55, scale * 0.035)))
+            painter.drawPath(path)
+            painter.setPen(QPen(QColor(255, 255, 255, int(105 * dim)),
+                                max(0.45, scale * 0.018)))
+            painter.setBrush(Qt.NoBrush)
+            painter.drawPath(path)
+
+        def stroke_glyph(path, width=None):
+            stroke_width = width or max(1.2, scale * 0.13)
+            painter.save()
+            painter.translate(side * 0.012, side * 0.020)
+            painter.setBrush(Qt.NoBrush)
+            painter.setPen(QPen(QColor(0, 0, 0, int(200 * dim)),
+                                stroke_width * 1.35, Qt.SolidLine,
+                                Qt.RoundCap, Qt.RoundJoin))
+            painter.drawPath(path)
+            painter.restore()
+            painter.setBrush(Qt.NoBrush)
+            painter.setPen(QPen(glyph_brush, stroke_width, Qt.SolidLine,
+                                Qt.RoundCap, Qt.RoundJoin))
+            painter.drawPath(path)
 
         def triangle(points):
-            painter.setPen(Qt.NoPen)
-            painter.setBrush(color)
-            painter.drawPolygon(QPolygonF(points))
-            painter.setPen(pen)
-            painter.setBrush(Qt.NoBrush)
+            fill_glyph(path_from(points))
 
-        if self.icon_name == "play":
+        name = self.icon_name
+        if name == "play":
             triangle([
-                QPointF(cx - scale * 0.48, cy - scale * 0.78),
-                QPointF(cx - scale * 0.48, cy + scale * 0.78),
+                QPointF(cx - scale * 0.46, cy - scale * 0.78),
+                QPointF(cx - scale * 0.46, cy + scale * 0.78),
                 QPointF(cx + scale * 0.82, cy),
             ])
-        elif self.icon_name == "pause":
+        elif name == "pause":
             bar_w = scale * 0.34
-            painter.setPen(Qt.NoPen)
-            painter.setBrush(color)
-            painter.drawRoundedRect(QRectF(cx - scale * 0.62, cy - scale * 0.78, bar_w, scale * 1.56), 2.0, 2.0)
-            painter.drawRoundedRect(QRectF(cx + scale * 0.27, cy - scale * 0.78, bar_w, scale * 1.56), 2.0, 2.0)
-        elif self.icon_name in ("previous", "next"):
-            direction = -1 if self.icon_name == "previous" else 1
-            base_x = cx + direction * scale * 0.78
-            painter.drawLine(QPointF(base_x, cy - scale * 0.82), QPointF(base_x, cy + scale * 0.82))
-            if direction < 0:
-                triangle([
-                    QPointF(cx + scale * 0.40, cy - scale * 0.77),
-                    QPointF(cx + scale * 0.40, cy + scale * 0.77),
-                    QPointF(cx - scale * 0.68, cy),
-                ])
+            for x in (cx - scale * 0.58, cx + scale * 0.17):
+                bar = QPainterPath()
+                bar.addRoundedRect(QRectF(x, cy - scale * 0.76, bar_w,
+                                          scale * 1.52), scale * 0.07,
+                                   scale * 0.07)
+                fill_glyph(bar)
+        elif name in ("previous", "next"):
+            if name == "previous":
+                triangle([QPointF(cx + scale * .22, cy - scale * .70),
+                          QPointF(cx + scale * .22, cy + scale * .70),
+                          QPointF(cx - scale * .38, cy)])
+                triangle([QPointF(cx + scale * .76, cy - scale * .70),
+                          QPointF(cx + scale * .76, cy + scale * .70),
+                          QPointF(cx + scale * .16, cy)])
             else:
-                triangle([
-                    QPointF(cx - scale * 0.40, cy - scale * 0.77),
-                    QPointF(cx - scale * 0.40, cy + scale * 0.77),
-                    QPointF(cx + scale * 0.68, cy),
-                ])
-        elif self.icon_name in ("repeat", "repeat-one", "repeat-all"):
-            arc = QRectF(cx - scale * 0.84, cy - scale * 0.66, scale * 1.68, scale * 1.32)
-            painter.drawArc(arc, 28 * 16, 145 * 16)
-            painter.drawArc(arc, 208 * 16, 145 * 16)
-            triangle([
-                QPointF(cx + scale * 0.77, cy - scale * 0.63),
-                QPointF(cx + scale * 0.20, cy - scale * 0.71),
-                QPointF(cx + scale * 0.61, cy - scale * 0.17),
+                triangle([QPointF(cx - scale * .22, cy - scale * .70),
+                          QPointF(cx - scale * .22, cy + scale * .70),
+                          QPointF(cx + scale * .38, cy)])
+                triangle([QPointF(cx - scale * .76, cy - scale * .70),
+                          QPointF(cx - scale * .76, cy + scale * .70),
+                          QPointF(cx - scale * .16, cy)])
+        elif name in ("repeat", "repeat-one", "repeat-all"):
+            upper = QPainterPath()
+            upper.moveTo(cx - scale * .78, cy - scale * .06)
+            upper.cubicTo(cx - scale * .77, cy - scale * .64,
+                          cx - scale * .28, cy - scale * .68,
+                          cx + scale * .53, cy - scale * .47)
+            lower = QPainterPath()
+            lower.moveTo(cx + scale * .78, cy + scale * .06)
+            lower.cubicTo(cx + scale * .77, cy + scale * .64,
+                          cx + scale * .28, cy + scale * .68,
+                          cx - scale * .53, cy + scale * .47)
+            stroke_glyph(upper, scale * .15)
+            stroke_glyph(lower, scale * .15)
+            triangle([QPointF(cx + scale * .78, cy - scale * .47),
+                      QPointF(cx + scale * .26, cy - scale * .78),
+                      QPointF(cx + scale * .28, cy - scale * .16)])
+            triangle([QPointF(cx - scale * .78, cy + scale * .47),
+                      QPointF(cx - scale * .26, cy + scale * .78),
+                      QPointF(cx - scale * .28, cy + scale * .16)])
+            if name == "repeat-one":
+                painter.setPen(QPen(QColor(18, 23, 27, int(220 * dim)), 1))
+                painter.setBrush(QColor("#E3E9ED"))
+                painter.drawEllipse(QPointF(cx, cy), scale * .28, scale * .28)
+                painter.setPen(QColor("#1F272C"))
+                painter.setFont(QFont("Segoe UI", max(6, int(scale * .52)), QFont.Bold))
+                painter.drawText(QRectF(cx - scale * .22, cy - scale * .25,
+                                        scale * .44, scale * .50), Qt.AlignCenter, "1")
+            elif name == "repeat-all":
+                painter.setPen(QColor("#F5F8FA"))
+                painter.setFont(QFont("Segoe UI", max(4, int(scale * .28)), QFont.Bold))
+                painter.drawText(QRectF(cx - scale * .35, cy - scale * .17,
+                                        scale * .70, scale * .34), Qt.AlignCenter, "ALL")
+        elif name == "shuffle":
+            first = QPainterPath()
+            first.moveTo(cx - scale * .92, cy - scale * .62)
+            first.cubicTo(cx - scale * .16, cy - scale * .62,
+                          cx - scale * .12, cy + scale * .62,
+                          cx + scale * .92, cy + scale * .62)
+            second = QPainterPath()
+            second.moveTo(cx - scale * .92, cy + scale * .62)
+            second.cubicTo(cx - scale * .12, cy + scale * .62,
+                           cx - scale * .16, cy - scale * .62,
+                           cx + scale * .92, cy - scale * .62)
+            stroke_glyph(first, scale * .13)
+            stroke_glyph(second, scale * .13)
+            triangle([QPointF(cx + scale * .92, cy - scale * .62),
+                      QPointF(cx + scale * .48, cy - scale * .83),
+                      QPointF(cx + scale * .54, cy - scale * .34)])
+            triangle([QPointF(cx + scale * .92, cy + scale * .62),
+                      QPointF(cx + scale * .48, cy + scale * .83),
+                      QPointF(cx + scale * .54, cy + scale * .34)])
+        elif name == "crossfade":
+            first = QPainterPath()
+            first.moveTo(cx - scale * .90, cy - scale * .62)
+            first.cubicTo(cx - scale * .12, cy - scale * .62,
+                          cx - scale * .12, cy + scale * .62,
+                          cx + scale * .90, cy + scale * .62)
+            second = QPainterPath()
+            second.moveTo(cx - scale * .90, cy + scale * .62)
+            second.cubicTo(cx - scale * .12, cy + scale * .62,
+                           cx - scale * .12, cy - scale * .62,
+                           cx + scale * .90, cy - scale * .62)
+            stroke_glyph(first, scale * .12)
+            stroke_glyph(second, scale * .12)
+        elif name in ("volume", "muted"):
+            horn = path_from([
+                QPointF(cx - scale * .95, cy - scale * .34),
+                QPointF(cx - scale * .45, cy - scale * .34),
+                QPointF(cx + scale * .12, cy - scale * .78),
+                QPointF(cx + scale * .12, cy + scale * .78),
+                QPointF(cx - scale * .45, cy + scale * .34),
+                QPointF(cx - scale * .95, cy + scale * .34),
             ])
-            triangle([
-                QPointF(cx - scale * 0.77, cy + scale * 0.63),
-                QPointF(cx - scale * 0.20, cy + scale * 0.71),
-                QPointF(cx - scale * 0.61, cy + scale * 0.17),
-            ])
-            if self.icon_name == "repeat-one":
-                painter.setPen(QPen(QColor("#18212A"), 1))
-                painter.setBrush(QColor("#E8EEF3"))
-                painter.drawEllipse(QPointF(cx, cy), scale * 0.35, scale * 0.35)
-                painter.setPen(QPen(QColor("#25313B"), max(1.0, scale * 0.08)))
-                painter.setFont(QFont("Segoe UI", max(7, int(scale * 0.62)), QFont.Bold))
-                painter.drawText(QRectF(cx - scale * 0.28, cy - scale * 0.32, scale * 0.56, scale * 0.64), Qt.AlignCenter, "1")
-            elif self.icon_name == "repeat-all":
-                badge = QRectF(cx - scale * 0.91, cy + scale * 0.52, scale * 1.82, scale * 0.70)
-                painter.setPen(QPen(QColor("#DCE7EF"), 0.8))
-                painter.setBrush(QColor("#263440"))
-                painter.drawRoundedRect(badge, 3.0, 3.0)
-                painter.setPen(QColor("#FFFFFF"))
-                painter.setFont(QFont("Segoe UI", max(5, int(scale * 0.48)), QFont.Black))
-                painter.drawText(badge, Qt.AlignCenter, "ВСЁ")
-        elif self.icon_name == "shuffle":
-            path = QPainterPath()
-            path.moveTo(cx - scale, cy - scale * 0.62)
-            path.cubicTo(cx - scale * 0.12, cy - scale * 0.62, cx - scale * 0.12, cy + scale * 0.62, cx + scale, cy + scale * 0.62)
-            painter.drawPath(path)
-            path2 = QPainterPath()
-            path2.moveTo(cx - scale, cy + scale * 0.62)
-            path2.cubicTo(cx - scale * 0.10, cy + scale * 0.62, cx - scale * 0.08, cy - scale * 0.62, cx + scale, cy - scale * 0.62)
-            painter.drawPath(path2)
-        elif self.icon_name == "crossfade":
-            painter.drawLine(
-                QPointF(cx - scale * 0.92, cy - scale * 0.62),
-                QPointF(cx + scale * 0.72, cy + scale * 0.62),
-            )
-            painter.drawLine(
-                QPointF(cx - scale * 0.92, cy + scale * 0.62),
-                QPointF(cx + scale * 0.72, cy - scale * 0.62),
-            )
-            for direction, y in ((1, 1), (1, -1)):
-                tip = QPointF(cx + scale * 0.92, cy + scale * 0.62 * y)
-                painter.drawLine(tip, QPointF(tip.x() - scale * 0.38, tip.y()))
-                painter.drawLine(tip, QPointF(tip.x(), tip.y() - scale * 0.38 * y))
-        elif self.icon_name in ("volume", "muted"):
-            triangle([
-                QPointF(cx - scale * 0.96, cy - scale * 0.35),
-                QPointF(cx - scale * 0.45, cy - scale * 0.35),
-                QPointF(cx + scale * 0.10, cy - scale * 0.78),
-                QPointF(cx + scale * 0.10, cy + scale * 0.78),
-                QPointF(cx - scale * 0.45, cy + scale * 0.35),
-                QPointF(cx - scale * 0.96, cy + scale * 0.35),
-            ])
-            if self.icon_name == "volume":
-                painter.drawArc(QRectF(cx - scale * 0.15, cy - scale * 0.68, scale * 1.12, scale * 1.36), -60 * 16, 120 * 16)
-                painter.drawArc(QRectF(cx - scale * 0.02, cy - scale * 0.93, scale * 1.58, scale * 1.86), -60 * 16, 120 * 16)
+            fill_glyph(horn)
+            if name == "volume":
+                arc1 = QPainterPath()
+                arc1.moveTo(cx + scale * .26, cy - scale * .44)
+                arc1.cubicTo(cx + scale * .72, cy - scale * .22,
+                             cx + scale * .72, cy + scale * .22,
+                             cx + scale * .26, cy + scale * .44)
+                arc2 = QPainterPath()
+                arc2.moveTo(cx + scale * .43, cy - scale * .75)
+                arc2.cubicTo(cx + scale * 1.16, cy - scale * .38,
+                             cx + scale * 1.16, cy + scale * .38,
+                             cx + scale * .43, cy + scale * .75)
+                stroke_glyph(arc1, scale * .12)
+                stroke_glyph(arc2, scale * .105)
             else:
-                painter.drawLine(QPointF(cx + scale * 0.42, cy - scale * 0.43), QPointF(cx + scale, cy + scale * 0.43))
-                painter.drawLine(QPointF(cx + scale, cy - scale * 0.43), QPointF(cx + scale * 0.42, cy + scale * 0.43))
-        elif self.icon_name == "more":
-            dot_radius = max(1.7, scale * 0.15)
-            for offset in (-scale * 0.48, 0, scale * 0.48):
+                cross = QPainterPath()
+                cross.moveTo(cx + scale * .38, cy - scale * .40)
+                cross.lineTo(cx + scale * .92, cy + scale * .40)
+                cross.moveTo(cx + scale * .92, cy - scale * .40)
+                cross.lineTo(cx + scale * .38, cy + scale * .40)
+                stroke_glyph(cross, scale * .13)
+        elif name == "more":
+            for offset in (-scale * .48, 0.0, scale * .48):
+                painter.setPen(QPen(QColor(10, 15, 19, int(200 * dim)), 1))
+                painter.setBrush(glyph_brush)
+                painter.drawEllipse(QPointF(cx + offset, cy),
+                                    scale * .15, scale * .15)
+        elif name in ("mini", "restore"):
+            back = QPainterPath()
+            back.addRect(QRectF(cx - scale * .56, cy - scale * .70,
+                                scale * .94, scale * .90))
+            front = QPainterPath()
+            front.addRect(QRectF(cx - scale * .16, cy - scale * .20,
+                                 scale * .94, scale * .90))
+            stroke_glyph(back, scale * .105)
+            stroke_glyph(front, scale * .105)
+        elif name in ("minimize", "minimise"):
+            bar = QPainterPath()
+            bar.addRoundedRect(QRectF(cx - scale * .83, cy - scale * .08,
+                                      scale * 1.66, scale * .16),
+                               scale * .08, scale * .08)
+            fill_glyph(bar)
+        elif name == "fullscreen-exit":
+            corners = QPainterPath()
+            corners.moveTo(cx - scale * .78, cy - scale * .30)
+            corners.lineTo(cx - scale * .30, cy - scale * .30)
+            corners.lineTo(cx - scale * .30, cy - scale * .78)
+            corners.moveTo(cx + scale * .78, cy + scale * .30)
+            corners.lineTo(cx + scale * .30, cy + scale * .30)
+            corners.lineTo(cx + scale * .30, cy + scale * .78)
+            corners.moveTo(cx + scale * .78, cy - scale * .30)
+            corners.lineTo(cx + scale * .30, cy - scale * .30)
+            corners.lineTo(cx + scale * .30, cy - scale * .78)
+            corners.moveTo(cx - scale * .78, cy + scale * .30)
+            corners.lineTo(cx - scale * .30, cy + scale * .30)
+            corners.lineTo(cx - scale * .30, cy + scale * .78)
+            stroke_glyph(corners, scale * .10)
+        elif name == "playlist":
+            for offset in (-scale * .50, 0.0, scale * .50):
                 painter.setPen(Qt.NoPen)
-                painter.setBrush(color)
-                painter.drawEllipse(QPointF(cx + offset, cy), dot_radius, dot_radius)
-        elif self.icon_name == "fullscreen-exit":
-            # A compact, font-independent collapse glyph for the fullscreen host.
-            painter.drawLine(
-                QPointF(cx - scale * 0.78, cy - scale * 0.30),
-                QPointF(cx - scale * 0.30, cy - scale * 0.30),
-            )
-            painter.drawLine(
-                QPointF(cx - scale * 0.30, cy - scale * 0.30),
-                QPointF(cx - scale * 0.30, cy - scale * 0.78),
-            )
-            painter.drawLine(
-                QPointF(cx + scale * 0.78, cy + scale * 0.30),
-                QPointF(cx + scale * 0.30, cy + scale * 0.30),
-            )
-            painter.drawLine(
-                QPointF(cx + scale * 0.30, cy + scale * 0.30),
-                QPointF(cx + scale * 0.30, cy + scale * 0.78),
-            )
-            painter.drawLine(
-                QPointF(cx + scale * 0.78, cy - scale * 0.30),
-                QPointF(cx + scale * 0.30, cy - scale * 0.30),
-            )
-            painter.drawLine(
-                QPointF(cx + scale * 0.30, cy - scale * 0.30),
-                QPointF(cx + scale * 0.30, cy - scale * 0.78),
-            )
-            painter.drawLine(
-                QPointF(cx - scale * 0.78, cy + scale * 0.30),
-                QPointF(cx - scale * 0.30, cy + scale * 0.30),
-            )
-            painter.drawLine(
-                QPointF(cx - scale * 0.30, cy + scale * 0.30),
-                QPointF(cx - scale * 0.30, cy + scale * 0.78),
-            )
+                painter.setBrush(glyph_brush)
+                painter.drawEllipse(QPointF(cx - scale * .65, cy + offset),
+                                    scale * .10, scale * .10)
+                line = QPainterPath()
+                line.moveTo(cx - scale * .34, cy + offset)
+                line.lineTo(cx + scale * .72, cy + offset)
+                stroke_glyph(line, scale * .12)
+        elif name == "playlist-add":
+            base = QPainterPath()
+            base.moveTo(cx - scale * .35, cy - scale * .45)
+            base.lineTo(cx + scale * .55, cy - scale * .45)
+            base.moveTo(cx - scale * .35, cy)
+            base.lineTo(cx + scale * .30, cy)
+            stroke_glyph(base, scale * .12)
+            plus = QPainterPath()
+            plus.moveTo(cx + scale * .35, cy + scale * .42)
+            plus.lineTo(cx + scale * .95, cy + scale * .42)
+            plus.moveTo(cx + scale * .65, cy + scale * .12)
+            plus.lineTo(cx + scale * .65, cy + scale * .72)
+            stroke_glyph(plus, scale * .14)
+        elif name == "settings":
+            painter.setBrush(Qt.NoBrush)
+            painter.setPen(glyph_pen)
+            painter.drawEllipse(QPointF(cx, cy), scale * .56, scale * .56)
+            painter.drawEllipse(QPointF(cx, cy), scale * .19, scale * .19)
+            for index in range(8):
+                angle = math.tau * index / 8.0
+                painter.drawLine(
+                    QPointF(cx + math.cos(angle) * scale * .56,
+                            cy + math.sin(angle) * scale * .56),
+                    QPointF(cx + math.cos(angle) * scale * .86,
+                            cy + math.sin(angle) * scale * .86)
+                )
+        elif name == "info":
+            painter.setPen(glyph_pen)
+            painter.setFont(QFont("Segoe UI", max(10, int(scale * 1.45)), QFont.Bold))
+            painter.drawText(QRectF(cx - scale * .55, cy - scale * .84,
+                                    scale * 1.10, scale * 1.68), Qt.AlignCenter, "i")
+        elif name == "bars":
+            for index, height_factor in enumerate((.42, .70, 1.0, .80)):
+                x = cx - scale * .76 + index * scale * .44
+                bar = QPainterPath()
+                bar.addRoundedRect(QRectF(x, cy + scale * .52 - height_factor * scale,
+                                          scale * .26, height_factor * scale),
+                                   scale * .04, scale * .04)
+                fill_glyph(bar)
+
         painter.end()
 
 
