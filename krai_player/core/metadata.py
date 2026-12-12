@@ -176,7 +176,7 @@ class LibraryScannerWorker(QThread):
         self,
         paths: list[str],
         parent=None,
-        known_cache: dict[str, tuple[int, int]] | None = None,
+        known_cache: dict[str, tuple[int, int, str]] | None = None,
     ):
         super().__init__(parent)
         self.paths = paths
