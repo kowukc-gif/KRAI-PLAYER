@@ -596,8 +596,11 @@ class KraiMainWindow(QMainWindow):
             QTimer.singleShot(700, lambda: self.start_folder_scan(self.db.get_watched_folders()))
         if initial_files:
             QTimer.singleShot(300, lambda: self.open_external_paths(initial_files))
-        elif self.db.get_setting("resume_playback", "1") == "1":
-            # Restore the last interrupted session after the UI and library are ready.
+        elif (
+            self.db.get_setting("resume_video", self.db.get_setting("resume_playback", "1")) == "1"
+            or self.db.get_setting("resume_audio", self.db.get_setting("resume_playback", "1")) == "1"
+        ):
+            # Restore only if the most recent media type has resume enabled.
             QTimer.singleShot(1200, self.resume_last_session)
 
     def resizeEvent(self, event):
@@ -1112,6 +1115,15 @@ class KraiMainWindow(QMainWindow):
         lay.addWidget(right, 1)
         return page
 
+    def _set_resume_preference(self, media_type: str, enabled: bool):
+        key = "resume_video" if media_type == "video" else "resume_audio"
+        self.db.set_setting(key, "1" if enabled else "0")
+        if not enabled:
+            self.db.clear_playback_positions(media_type)
+        NeonToast(self, ("Продолжение фильмов включено" if media_type == "video" else "Продолжение музыки включено")
+                  if enabled else
+                  ("Продолжение фильмов отключено" if media_type == "video" else "Продолжение музыки отключено"))
+
     def _build_settings_page(self) -> QWidget:
         page = QWidget()
         lay = QVBoxLayout(page)
@@ -1120,10 +1132,25 @@ class KraiMainWindow(QMainWindow):
         pl = QVBoxLayout(panel)
         pl.setSpacing(14)
 
-        self.chk_resume = QCheckBox("Запоминать позицию аудио и видео и продолжать с места остановки")
-        self.chk_resume.setChecked(self.db.get_setting("resume_playback", "1") == "1")
-        self.chk_resume.toggled.connect(lambda v: self.db.set_setting("resume_playback", "1" if v else "0"))
-        pl.addWidget(self.chk_resume)
+        resume_group = QFrame()
+        resume_layout = QVBoxLayout(resume_group)
+        resume_layout.setContentsMargins(0, 0, 0, 0)
+        resume_layout.setSpacing(8)
+        resume_title = QLabel("Продолжение воспроизведения")
+        resume_title.setStyleSheet("font-weight: 800; color: #FFFFFF;")
+        resume_layout.addWidget(resume_title)
+
+        legacy_resume = self.db.get_setting("resume_playback", "1")
+        self.chk_resume_video = QCheckBox("Фильмы — продолжать с места остановки")
+        self.chk_resume_video.setChecked(self.db.get_setting("resume_video", legacy_resume) == "1")
+        self.chk_resume_video.toggled.connect(lambda enabled: self._set_resume_preference("video", enabled))
+        resume_layout.addWidget(self.chk_resume_video)
+
+        self.chk_resume_audio = QCheckBox("Музыка — продолжать с места остановки")
+        self.chk_resume_audio.setChecked(self.db.get_setting("resume_audio", legacy_resume) == "1")
+        self.chk_resume_audio.toggled.connect(lambda enabled: self._set_resume_preference("audio", enabled))
+        resume_layout.addWidget(self.chk_resume_audio)
+        pl.addWidget(resume_group)
 
         self.chk_autoscan = QCheckBox("Автоматически сканировать отслеживаемые папки при запуске")
         self.chk_autoscan.setChecked(self.db.get_setting("auto_scan_on_start", "1") == "1")
@@ -1692,7 +1719,9 @@ class KraiMainWindow(QMainWindow):
             -1
         )
 
-        resume_enabled = self.db.get_setting("resume_playback", "1") == "1"
+        resume_key = "resume_video" if db_item.get("media_type") == "video" else "resume_audio"
+        resume_default = self.db.get_setting("resume_playback", "1")
+        resume_enabled = self.db.get_setting(resume_key, resume_default) == "1"
         resume_ms = max(0, int(db_item.get("last_position_ms", 0))) if resume_enabled else 0
         if resume_ms >= 5000 and ask_resume:
             resume_box = QMessageBox(self)
@@ -1736,6 +1765,10 @@ class KraiMainWindow(QMainWindow):
             return
         item = recent[0]
         if not os.path.isfile(item.get("file_path", "")):
+            return
+        resume_key = "resume_video" if item.get("media_type") == "video" else "resume_audio"
+        resume_default = self.db.get_setting("resume_playback", "1")
+        if self.db.get_setting(resume_key, resume_default) != "1":
             return
         if int(item.get("last_position_ms", 0)) < 5000:
             return
@@ -1807,6 +1840,11 @@ class KraiMainWindow(QMainWindow):
         if duration_ms is None:
             duration_ms = self.engine.get_duration_ms()
         if duration_ms <= 0:
+            return
+        media_type = (getattr(self.engine, "current_media_info", {}) or {}).get("media_type")
+        resume_key = "resume_video" if media_type == "video" else "resume_audio"
+        resume_default = self.db.get_setting("resume_playback", "1")
+        if self.db.get_setting(resume_key, resume_default) != "1":
             return
         position_ms = max(0, int(position_ms))
         self.db.update_playback_progress(self.engine.current_path, position_ms, int(duration_ms))
