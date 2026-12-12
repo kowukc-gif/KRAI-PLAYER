@@ -977,6 +977,55 @@ class KraiMainWindow(QMainWindow):
         self._visualizer_style_selector = self._create_visualizer_style_selector()
         style_row.addWidget(self._visualizer_style_selector)
         ll.addLayout(style_row)
+
+        # Compact size control styled to match the player's neon sliders.
+        size_row = QHBoxLayout()
+        size_row.setContentsMargins(2, 0, 2, 4)
+        size_row.setSpacing(8)
+        size_label = QLabel("РАЗМЕР")
+        size_label.setStyleSheet(
+            "color: #AEBBC6; font-size: 9px; font-weight: 800; letter-spacing: 1px;"
+        )
+        size_row.addWidget(size_label)
+        self.visualizer_size_slider = QSlider(Qt.Horizontal)
+        self.visualizer_size_slider.setObjectName("VisualizerSizeSlider")
+        self.visualizer_size_slider.setRange(116, 280)
+        self.visualizer_size_slider.setFixedHeight(18)
+        self.visualizer_size_slider.setCursor(Qt.PointingHandCursor)
+        self.visualizer_size_slider.setToolTip("Изменить высоту визуализатора")
+        self.visualizer_size_slider.setStyleSheet("""
+            QSlider#VisualizerSizeSlider::groove:horizontal {
+                height: 4px; background: #263545; border-radius: 2px;
+            }
+            QSlider#VisualizerSizeSlider::sub-page:horizontal {
+                background: #20D9F3; border-radius: 2px;
+            }
+            QSlider#VisualizerSizeSlider::add-page:horizontal {
+                background: #263545; border-radius: 2px;
+            }
+            QSlider#VisualizerSizeSlider::handle:horizontal {
+                background: #EAFBFF; border: 2px solid #20D9F3;
+                width: 12px; height: 12px; margin: -5px 0; border-radius: 7px;
+            }
+            QSlider#VisualizerSizeSlider::handle:horizontal:hover {
+                background: #20D9F3; border-color: #FFFFFF;
+            }
+        """)
+        self.visualizer_size_value = QLabel()
+        self.visualizer_size_value.setMinimumWidth(38)
+        self.visualizer_size_value.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.visualizer_size_value.setStyleSheet(
+            "color: #D8F8FF; font-size: 10px; font-weight: 700;"
+        )
+        size_row.addWidget(self.visualizer_size_slider, 1)
+        size_row.addWidget(self.visualizer_size_value)
+        ll.addLayout(size_row)
+        saved_visualizer_height = int(self.db.get_setting("visualizer_height", "160") or 160)
+        saved_visualizer_height = max(116, min(280, saved_visualizer_height))
+        self.visualizer_size_slider.setValue(saved_visualizer_height)
+        self.visualizer_size_slider.valueChanged.connect(self.set_visualizer_height)
+        self.set_visualizer_height(saved_visualizer_height)
+
         self._visualizer_layout_index = ll.count()
         ll.addWidget(self.visualizer, 1)
         self._sync_visualizer_style_buttons()
@@ -1425,6 +1474,16 @@ class KraiMainWindow(QMainWindow):
         self.visualizer.set_style(style_name)
         self.db.set_setting("visualizer_style", style_name)
         self._sync_visualizer_style_buttons()
+
+    def set_visualizer_height(self, height):
+        """Apply and persist the music-page visualizer height."""
+        height = max(116, min(280, int(height)))
+        if getattr(self, "visualizer_size_value", None):
+            self.visualizer_size_value.setText(f"{height}px")
+        if getattr(self, "visualizer", None) and not getattr(self, "_visualizer_fullscreen", False):
+            self.visualizer.setFixedHeight(height)
+        if hasattr(self, "db"):
+            self.db.set_setting("visualizer_height", str(height))
 
     def _sync_visualizer_style_buttons(self):
         selected = self.visualizer.style_name
@@ -2679,6 +2738,7 @@ class KraiMainWindow(QMainWindow):
         fullscreen_layout.setContentsMargins(0, 0, 0, 0)
         self.visualizer.setParent(self._visualizer_fullscreen_window)
         self.visualizer.setMinimumSize(0, 0)
+        self.visualizer.setMaximumSize(16777215, 16777215)
         fullscreen_layout.addWidget(self.visualizer, 1)
         self._visualizer_fullscreen_controls = self._build_visualizer_fullscreen_controls(
             self._visualizer_fullscreen_window
@@ -2705,7 +2765,12 @@ class KraiMainWindow(QMainWindow):
             window.stop_mouse_tracking()
         self.visualizer.hide()
         self.visualizer.setParent(self._visualizer_host)
-        self.visualizer.setMinimumHeight(90)
+        self.visualizer.setMinimumSize(0, 0)
+        self.visualizer.setMaximumSize(16777215, 16777215)
+        self.visualizer.setFixedHeight(
+            self.visualizer_size_slider.value()
+            if getattr(self, "visualizer_size_slider", None) else 160
+        )
         self._visualizer_layout.insertWidget(self._visualizer_layout_index, self.visualizer)
         self.visualizer.show()
         if window:
