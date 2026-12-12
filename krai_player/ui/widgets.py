@@ -479,7 +479,8 @@ class NeonVisualizerWidget(QWidget):
 
     def mouseDoubleClickEvent(self, event):
         if event.button() == Qt.LeftButton and self._fullscreen_callback:
-            self._fullscreen_callback()
+            # Defer reparenting until Qt has finished dispatching this mouse event.
+            QTimer.singleShot(0, self._fullscreen_callback)
             event.accept()
             return
         super().mouseDoubleClickEvent(event)
