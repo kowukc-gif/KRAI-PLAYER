@@ -1,4 +1,3 @@
-import numpy as np
 from PySide6.QtCore import QThread, Signal
 
 
@@ -36,6 +35,9 @@ class AudioSpectrumWorker(QThread):
             )
 
     def _capture(self, loopback):
+        # NumPy is only needed for audio visualization, not player startup.
+        import numpy as np
+
         window = np.hanning(self.BLOCK_SIZE).astype(np.float32)
         frequencies = np.fft.rfftfreq(self.BLOCK_SIZE, d=1.0 / self.SAMPLE_RATE)
         edges = np.geomspace(35.0, 17000.0, self.BAND_COUNT + 1)
