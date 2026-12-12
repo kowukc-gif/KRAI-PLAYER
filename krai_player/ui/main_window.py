@@ -1018,10 +1018,29 @@ class KraiMainWindow(QMainWindow):
         immersive_btn.setToolTip("Открыть полноэкранную музыкальную визуализацию")
         immersive_btn.clicked.connect(self.open_immersive_visualizer)
         visualizer_row.addWidget(immersive_btn)
+
+        self.visualizer_size_btn = QPushButton("↕ Размер")
+        self.visualizer_size_btn.setToolTip("Показать или скрыть настройку высоты визуализатора")
+        self.visualizer_size_btn.setCheckable(True)
+        self.visualizer_size_btn.toggled.connect(self.toggle_visualizer_size_control)
+        visualizer_row.addWidget(self.visualizer_size_btn)
         visualizer_row.addStretch()
         ll.addLayout(visualizer_row)
+
+        self.visualizer_size_slider = QSlider(Qt.Horizontal)
+        self.visualizer_size_slider.setRange(80, 300)
+        self.visualizer_size_slider.setFixedWidth(150)
+        saved_visualizer_height = int(self.db.get_setting("visualizer_height", "150"))
+        saved_visualizer_height = max(80, min(300, saved_visualizer_height))
+        self.visualizer_size_slider.setValue(saved_visualizer_height)
+        self.visualizer_size_slider.setToolTip("Высота визуализатора: 80–300 пикселей")
+        self.visualizer_size_slider.valueChanged.connect(self.on_visualizer_size_changed)
+        self.visualizer_size_slider.hide()
+        ll.addWidget(self.visualizer_size_slider, 0, Qt.AlignRight)
+
         self.visualizer = NeonVisualizerWidget()
         self.visualizer.set_mode(self.visualizer_mode_combo.currentData())
+        self.visualizer.setFixedHeight(saved_visualizer_height)
         ll.addWidget(self.visualizer)
 
         eq_top = QHBoxLayout()
@@ -1489,6 +1508,15 @@ class KraiMainWindow(QMainWindow):
             pass
         if getattr(self, "_immersive_visualizer", None) is window:
             self._immersive_visualizer = None
+
+    def toggle_visualizer_size_control(self, visible: bool):
+        self.visualizer_size_slider.setVisible(visible)
+
+    def on_visualizer_size_changed(self, height: int):
+        height = max(80, min(300, int(height)))
+        if hasattr(self, "visualizer"):
+            self.visualizer.setFixedHeight(height)
+        self.db.set_setting("visualizer_height", str(height))
 
     def on_visualizer_mode_changed(self, _index: int = -1):
         mode = self.visualizer_mode_combo.currentData() or "spectrum"
