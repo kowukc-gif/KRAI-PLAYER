@@ -489,14 +489,10 @@ class FullscreenWindow(QWidget):
         )
         overlay.hide()
 
-        self._controls_effect = QGraphicsOpacityEffect(overlay)
-        self._controls_effect.setOpacity(0.0)
-        overlay.setGraphicsEffect(self._controls_effect)
-
-        self._controls_animation = QPropertyAnimation(self._controls_effect, b"opacity", self)
-        self._controls_animation.setDuration(190)
-        self._controls_animation.setEasingCurve(QEasingCurve.OutCubic)
-        self._controls_animation.finished.connect(self._on_controls_fade_finished)
+        # Avoid QGraphicsOpacityEffect on top of LibVLC's native HWND:
+        # Windows can composite it as black rectangles while the cursor hovers.
+        self._controls_effect = None
+        self._controls_animation = None
 
     def start_mouse_tracking(self):
         self._last_cursor_position = QCursor.pos()
@@ -566,11 +562,6 @@ class FullscreenWindow(QWidget):
             self._controls_overlay.show()
             self._controls_overlay.raise_()
 
-        if self._controls_animation:
-            self._controls_animation.stop()
-            self._controls_animation.setStartValue(self._controls_effect.opacity())
-            self._controls_animation.setEndValue(1.0)
-            self._controls_animation.start()
 
     def _hide_controls_if_idle(self):
         if not self._controls_overlay or not self._controls_overlay.isVisible():
@@ -582,17 +573,10 @@ class FullscreenWindow(QWidget):
             return
 
         self._hide_after_fade = True
-        if self._controls_animation:
-            self._controls_animation.stop()
-            self._controls_animation.setStartValue(self._controls_effect.opacity())
-            self._controls_animation.setEndValue(0.0)
-            self._controls_animation.start()
-        else:
-            self._controls_overlay.hide()
+        self._controls_overlay.hide()
 
     def _on_controls_fade_finished(self):
-        if self._hide_after_fade and self._controls_effect and self._controls_effect.opacity() <= 0.01:
-            self._controls_overlay.hide()
+        return
 
     def closeEvent(self, event):
         event.ignore()
@@ -1538,6 +1522,9 @@ class KraiMainWindow(QMainWindow):
             self.setWindowOpacity(opacity / 100.0)
 
             self.main_content.hide()
+            # Video pages hide the regular transport strip; compact mode must
+            # explicitly expose it or the mini window becomes completely blank.
+            self.transport_bar.show()
             for widget in (
                 self.now_title_lbl,
                 self.now_sub_lbl,
@@ -1576,6 +1563,7 @@ class KraiMainWindow(QMainWindow):
 
         self.transport_bar.setFixedHeight(92)
         self.transport_bar.layout().setContentsMargins(20, 10, 20, 10)
+        self.transport_bar.setVisible(getattr(self, "_current_page_key", "music") != "video")
         self.mini_mode_btn.set_icon_name("mini")
         self.mini_mode_btn.setToolTip("Компактный режим Winamp")
         self.setMinimumSize(
@@ -3119,11 +3107,17 @@ class KraiMainWindow(QMainWindow):
     def _video_fullscreen_to_mini(self):
         if self._is_fullscreen:
             self.exit_fullscreen()
+            # Let Qt finish reparenting the native VLC surface before resizing
+            # and hiding the main content for compact mode.
+            QTimer.singleShot(220, self.toggle_mini_mode)
+            return
         self.toggle_mini_mode()
 
     def _visualizer_fullscreen_to_mini(self):
         if getattr(self, "_visualizer_fullscreen", False):
             self.exit_visualizer_fullscreen()
+            QTimer.singleShot(0, self.toggle_mini_mode)
+            return
         self.toggle_mini_mode()
 
     def toggle_fullscreen(self):
