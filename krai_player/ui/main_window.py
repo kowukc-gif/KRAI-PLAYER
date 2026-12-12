@@ -363,29 +363,19 @@ class FullscreenWindow(QWidget):
             self._build_now_playing_overlay()
 
     def _build_now_playing_overlay(self):
-        """Keep the current audio title visible even while transport controls are hidden."""
+        """Show track metadata as clean, right-aligned text without a card."""
         self._now_playing_overlay = QFrame(self)
         self._now_playing_overlay.setObjectName("VisualizerNowPlaying")
         self._now_playing_overlay.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         self._now_playing_overlay.setStyleSheet("""
             QFrame#VisualizerNowPlaying {
-                background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-                    stop:0 rgba(48, 57, 65, 224), stop:0.18 rgba(18, 23, 28, 232),
-                    stop:1 rgba(5, 8, 11, 224));
-                border: 1px solid rgba(224, 232, 238, 0.48);
-                border-top: 1px solid rgba(255, 255, 255, 0.72);
-                border-radius: 13px;
+                background: transparent;
+                border: none;
             }
             QFrame#VisualizerNowPlaying QLabel {
                 color: #F4F7F9;
                 background: transparent;
                 border: none;
-            }
-            QLabel#VisualizerNowPlayingCaption {
-                color: #AEBBC6;
-                font-size: 9px;
-                font-weight: 800;
-                letter-spacing: 1.4px;
             }
             QLabel#VisualizerNowPlayingTitle {
                 font-size: 15px;
@@ -397,18 +387,17 @@ class FullscreenWindow(QWidget):
                 font-weight: 600;
             }
         """)
-        self._now_playing_overlay.setFixedSize(430, 76)
+        self._now_playing_overlay.setFixedSize(520, 54)
         layout = QVBoxLayout(self._now_playing_overlay)
-        layout.setContentsMargins(17, 8, 17, 8)
-        layout.setSpacing(2)
-        caption = QLabel("СЕЙЧАС ИГРАЕТ")
-        caption.setObjectName("VisualizerNowPlayingCaption")
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(3)
         self._now_playing_title = QLabel("Трек не выбран")
         self._now_playing_title.setObjectName("VisualizerNowPlayingTitle")
+        self._now_playing_title.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self._now_playing_title.setTextInteractionFlags(Qt.NoTextInteraction)
         self._now_playing_artist = QLabel("")
         self._now_playing_artist.setObjectName("VisualizerNowPlayingArtist")
-        layout.addWidget(caption)
+        self._now_playing_artist.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         layout.addWidget(self._now_playing_title)
         layout.addWidget(self._now_playing_artist)
         self._position_now_playing_overlay()
@@ -425,9 +414,10 @@ class FullscreenWindow(QWidget):
     def _position_now_playing_overlay(self):
         if not getattr(self, "_now_playing_overlay", None):
             return
-        # The title remains visible above the auto-hiding transport panel.
-        bottom_clearance = self.CONTROLS_HEIGHT + 22
-        x = max(18, (self.width() - self._now_playing_overlay.width()) // 2)
+        # Keep the plain text at the right edge, above the auto-hiding controls.
+        right_margin = 42
+        bottom_clearance = self.CONTROLS_HEIGHT + 30
+        x = max(18, self.width() - self._now_playing_overlay.width() - right_margin)
         y = max(18, self.height() - bottom_clearance - self._now_playing_overlay.height())
         self._now_playing_overlay.move(x, y)
         self._now_playing_overlay.raise_()
