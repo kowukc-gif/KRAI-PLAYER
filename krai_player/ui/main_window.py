@@ -1194,6 +1194,25 @@ class KraiMainWindow(QMainWindow):
         crossfade_duration_row.addStretch()
         pl.addLayout(crossfade_duration_row)
 
+        crossfade_profile_row = QHBoxLayout()
+        crossfade_profile_row.addWidget(QLabel("Профиль перехода:"))
+        self.crossfade_profile_combo = QComboBox()
+        self.crossfade_profile_combo.addItem("Мягкий", "soft")
+        self.crossfade_profile_combo.addItem("Стандартный", "standard")
+        self.crossfade_profile_combo.addItem("DJ", "dj")
+        saved_crossfade_profile = self.db.get_setting("crossfade_profile", "standard")
+        saved_profile_index = self.crossfade_profile_combo.findData(saved_crossfade_profile)
+        self.crossfade_profile_combo.setCurrentIndex(
+            saved_profile_index if saved_profile_index >= 0 else 1
+        )
+        self.crossfade_profile_combo.setEnabled(crossfade_enabled)
+        self.crossfade_profile_combo.currentIndexChanged.connect(
+            self.on_crossfade_profile_changed
+        )
+        crossfade_profile_row.addWidget(self.crossfade_profile_combo)
+        crossfade_profile_row.addStretch()
+        pl.addLayout(crossfade_profile_row)
+
         crossfade_hint = QLabel(
             "Треки накладываются друг на друга: один плавно затихает, второй набирает громкость."
         )
@@ -1744,12 +1763,17 @@ class KraiMainWindow(QMainWindow):
     def on_crossfade_enabled_changed(self, enabled: bool):
         self.db.set_setting("crossfade_enabled", "1" if enabled else "0")
         self.crossfade_duration_slider.setEnabled(bool(enabled))
+        self.crossfade_profile_combo.setEnabled(bool(enabled))
         self.crossfade_icon_btn.setChecked(bool(enabled))
 
     def on_crossfade_duration_changed(self, seconds: int):
         seconds = max(1, min(12, int(seconds)))
         self.crossfade_duration_lbl.setText(f"{seconds} сек.")
         self.db.set_setting("crossfade_duration", str(seconds))
+
+    def on_crossfade_profile_changed(self, index: int):
+        profile = self.crossfade_profile_combo.itemData(index) or "standard"
+        self.db.set_setting("crossfade_profile", str(profile))
 
     def apply_ui_scale(self, *_):
         """Apply and persist the selected interface scale."""
@@ -2265,6 +2289,7 @@ class KraiMainWindow(QMainWindow):
                 db_item,
                 resume_ms=resume_ms,
                 duration_ms=crossfade_seconds * 1000,
+                profile=self.db.get_setting("crossfade_profile", "standard"),
             )
         self._crossfade_starting = bool(crossfade_started)
         if not crossfade_started:
