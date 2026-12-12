@@ -198,9 +198,24 @@ class VideoSurface(QWidget):
         super().keyPressEvent(event)
 
 
+class StableVolumeSlider(QSlider):
+    """Volume slider that does not jump when the mouse wheel passes over it."""
+
+    def wheelEvent(self, event):
+        # Volume changes only by deliberate dragging/clicking or media-key input.
+        # Wheel scrolling over the metallic track must not nudge its value.
+        event.accept()
+
+
 def _style_chrome_volume_slider(slider: QSlider):
     """Metallic capsule groove and silver circular thumb for the volume control."""
     slider.setObjectName("ChromeVolumeSlider")
+    slider.setRange(0, 100)
+    slider.setSingleStep(1)
+    slider.setPageStep(5)
+    slider.setTracking(True)
+    slider.setInvertedAppearance(False)
+    slider.setInvertedControls(False)
     slider.setCursor(Qt.PointingHandCursor)
     slider.setStyleSheet("""
         QSlider#ChromeVolumeSlider::groove:horizontal {
@@ -1462,7 +1477,7 @@ class KraiMainWindow(QMainWindow):
         self.mute_btn.clicked.connect(self.toggle_mute)
         vol.addWidget(self.mute_btn)
 
-        self.vol_slider = QSlider(Qt.Horizontal)
+        self.vol_slider = StableVolumeSlider(Qt.Horizontal)
         self.vol_slider.setRange(0, 100)
         self.vol_slider.setFixedWidth(110)
         _style_chrome_volume_slider(self.vol_slider)
@@ -1715,7 +1730,7 @@ class KraiMainWindow(QMainWindow):
         self.visualizer_fullscreen_mute_btn.clicked.connect(self.toggle_mute)
         transport.addWidget(self.visualizer_fullscreen_mute_btn)
 
-        self.visualizer_fullscreen_vol_slider = QSlider(Qt.Horizontal)
+        self.visualizer_fullscreen_vol_slider = StableVolumeSlider(Qt.Horizontal)
         self.visualizer_fullscreen_vol_slider.setRange(0, 100)
         self.visualizer_fullscreen_vol_slider.setFixedWidth(150)
         _style_chrome_volume_slider(self.visualizer_fullscreen_vol_slider)
@@ -1855,7 +1870,7 @@ class KraiMainWindow(QMainWindow):
         self.fullscreen_mute_btn.clicked.connect(self.toggle_mute)
         transport.addWidget(self.fullscreen_mute_btn)
 
-        self.fullscreen_vol_slider = QSlider(Qt.Horizontal)
+        self.fullscreen_vol_slider = StableVolumeSlider(Qt.Horizontal)
         self.fullscreen_vol_slider.setRange(0, 100)
         self.fullscreen_vol_slider.setFixedWidth(126)
         _style_chrome_volume_slider(self.fullscreen_vol_slider)
@@ -2000,9 +2015,17 @@ class KraiMainWindow(QMainWindow):
         if scale_index >= 0:
             self.scale_combo.setCurrentIndex(scale_index)
         self.apply_ui_scale()
-        vol = max(0, min(100, int(self.db.get_setting("volume", "80"))))
+        try:
+            stored_volume = int(self.db.get_setting("volume", "80"))
+        except (TypeError, ValueError):
+            stored_volume = 80
+        vol = max(0, min(100, stored_volume))
+        self.vol_slider.blockSignals(True)
         self.vol_slider.setValue(vol)
+        self.vol_slider.blockSignals(False)
         self.engine.set_volume(vol)
+        # Migrate legacy values such as 125 to the supported 0..100 range.
+        self.db.set_setting("volume", str(vol))
         self._sync_mute_buttons(self.engine.is_muted())
         bands = json.loads(self.db.get_setting("eq_bands", "[0,0,0,0,0,0,0,0,0,0]"))
         preamp = float(self.db.get_setting("eq_preamp", "0.0"))
@@ -2838,6 +2861,7 @@ class KraiMainWindow(QMainWindow):
             )
 
     def on_volume_changed(self, val: int):
+        val = max(0, min(100, int(val)))
         self.engine.set_volume(val)
         self.vol_lbl.setText(f"{val}%")
         if self.vol_slider.value() != val:
