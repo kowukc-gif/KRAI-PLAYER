@@ -547,6 +547,7 @@ class KraiMainWindow(QMainWindow):
         self.scanner: LibraryScannerWorker | None = None
         self.play_queue: list[dict] = []
         self._music_playlist_items: list[dict] | None = None
+        self._music_view_dirty = True
         self._video_playlist_items: list[dict] = []
         self._pending_folder_scans: list[tuple[list[str], str | None]] = []
         self._active_video_queue_folder: str | None = None
@@ -1794,6 +1795,8 @@ class KraiMainWindow(QMainWindow):
 
         self.pages.setCurrentIndex(mapping[key])
         self._current_page_key = key
+        if key == "music" and self._music_view_dirty:
+            self._populate_music_list()
         # The global transport strip belongs to music playback, not the video library.
         self.transport_bar.setVisible(key != "video")
         self.page_header_lbl.setText(titles[key])
@@ -1811,6 +1814,21 @@ class KraiMainWindow(QMainWindow):
         self._populate_video_list(self.db.get_all_media("video", search, sort_by))
         self._populate_video_queue_list()
 
+        self._music_view_dirty = True
+        if self._current_page_key == "music":
+            self._populate_music_list()
+
+        # Playlist UI was removed from the main navigation. Do not refresh
+        # widgets that are no longer constructed during window initialization.
+
+        self.folders_list.clear()
+        for f in self.db.get_watched_folders():
+            self.folders_list.addItem(f)
+
+    def _populate_music_list(self):
+        """Build the music rows only when the Music page is actually needed."""
+        search = self.search_input.text()
+        sort_by = self.sort_combo.currentData() or "added_at_desc"
         self.music_list.clear()
         source_tracks = (
             list(self._music_playlist_items)
@@ -1848,13 +1866,7 @@ class KraiMainWindow(QMainWindow):
             it.setSizeHint(QSize(0, 84))
             it.setToolTip(f"{title}\n{artist}\n{album}\n{track.get('file_path', '')}")
             self.music_list.addItem(it)
-
-        # Playlist UI was removed from the main navigation. Do not refresh
-        # widgets that are no longer constructed during window initialization.
-
-        self.folders_list.clear()
-        for f in self.db.get_watched_folders():
-            self.folders_list.addItem(f)
+        self._music_view_dirty = False
 
     def _populate_video_list(self, items: list[dict]):
         self.video_list.clear()
