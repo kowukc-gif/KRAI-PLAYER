@@ -2402,6 +2402,20 @@ class KraiMainWindow(QMainWindow):
     def play_next(self):
         if not self.play_queue:
             return
+
+        # The active item is the source of truth. A queue can be replaced while
+        # switching tabs or selecting a track manually, so repair a stale index
+        # before calculating the next item.
+        current_path = getattr(self.engine, "current_path", "")
+        if current_path:
+            current_key = os.path.normcase(os.path.abspath(current_path))
+            matching_indices = [
+                i for i, queued in enumerate(self.play_queue)
+                if os.path.normcase(os.path.abspath(queued.get("file_path", ""))) == current_key
+            ]
+            if matching_indices and self.queue_index not in matching_indices:
+                self.queue_index = matching_indices[0]
+
         current_type = (self.engine.current_media_info or {}).get("media_type")
         # Video folders are ordered episode queues; keep their natural episode order.
         if self.shuffle_enabled and len(self.play_queue) > 1 and current_type != "video":
@@ -2427,7 +2441,11 @@ class KraiMainWindow(QMainWindow):
         if state == "ended" and not self.engine.crossfade_active:
             if self.repeat_mode == "one" and self.engine.current_path:
                 self.engine.load_and_play(self.engine.current_path, self.engine.current_media_info, 0)
-            elif self.repeat_mode == "all" or self.queue_index + 1 < len(self.play_queue):
+            elif (
+                self.repeat_mode == "all"
+                or self.queue_index + 1 < len(self.play_queue)
+                or (self.shuffle_enabled and len(self.play_queue) > 1)
+            ):
                 self.play_next()
 
     def on_engine_position_changed(self, cur_ms: int, dur_ms: int):
