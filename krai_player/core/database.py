@@ -259,6 +259,15 @@ class MediaDatabase:
             self.conn.rollback()
             raise
 
+    def count_media(self, media_type: str | None = None) -> int:
+        query = "SELECT COUNT(*) FROM media_items"
+        params = ()
+        if media_type in ("video", "audio"):
+            query += " WHERE media_type = ?"
+            params = (media_type,)
+        row = self.conn.execute(query, params).fetchone()
+        return int(row[0] or 0)
+
     def get_media_by_path(self, file_path: str) -> dict | None:
         norm_path = os.path.normpath(file_path)
         cur = self.conn.execute("SELECT * FROM media_items WHERE file_path = ?", (norm_path,))
