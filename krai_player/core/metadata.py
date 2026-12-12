@@ -23,7 +23,7 @@ def classify_file(file_path: str) -> str | None:
     return None
 
 
-def extract_metadata(file_path: str) -> dict:
+def extract_metadata(file_path: str, source_folder: str = "") -> dict:
     p = Path(file_path)
     media_type = classify_file(file_path) or "audio"
     title = p.stem
@@ -96,6 +96,7 @@ def extract_metadata(file_path: str) -> dict:
         "file_size": file_size,
         "modified_at_ns": modified_at_ns,
         "poster_path": poster_path,
+        "source_folder": os.path.normpath(source_folder) if source_folder else "",
     }
 
 
@@ -186,10 +187,10 @@ class LibraryScannerWorker(QThread):
         self._cancelled = True
 
     def run(self):
-        files_to_scan: list[str] = []
+        files_to_scan: list[tuple[str, str]] = []
         seen: set[str] = set()
 
-        def add_if_changed(file_path: str):
+        def add_if_changed(file_path: str, source_folder: str = ""):
             try:
                 stat = os.stat(file_path)
             except OSError:
@@ -199,10 +200,14 @@ class LibraryScannerWorker(QThread):
                 return
             seen.add(key)
             cached = self.known_cache.get(key)
-            current = (int(stat.st_size), int(stat.st_mtime_ns))
+            normalized_source = (
+                os.path.normcase(os.path.abspath(source_folder))
+                if source_folder else ""
+            )
+            current = (int(stat.st_size), int(stat.st_mtime_ns), normalized_source)
             if cached == current:
                 return
-            files_to_scan.append(file_path)
+            files_to_scan.append((file_path, source_folder))
 
         for path in self.paths:
             if not os.path.exists(path):
@@ -211,6 +216,7 @@ class LibraryScannerWorker(QThread):
                 if classify_file(path):
                     add_if_changed(path)
             elif os.path.isdir(path):
+                source_folder = os.path.normpath(path)
                 for root, _, filenames in os.walk(path):
                     if self._cancelled:
                         self.finished_scan.emit(0)
@@ -218,16 +224,16 @@ class LibraryScannerWorker(QThread):
                     for filename in filenames:
                         full_path = os.path.join(root, filename)
                         if classify_file(full_path):
-                            add_if_changed(full_path)
+                            add_if_changed(full_path, source_folder)
 
         total = len(files_to_scan)
         count = 0
         batch: list[dict] = []
-        for index, file_path in enumerate(files_to_scan, start=1):
+        for index, (file_path, source_folder) in enumerate(files_to_scan, start=1):
             if self._cancelled:
                 break
             try:
-                batch.append(extract_metadata(file_path))
+                batch.append(extract_metadata(file_path, source_folder=source_folder))
                 count += 1
             except OSError:
                 continue
