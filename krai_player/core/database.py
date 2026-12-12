@@ -48,6 +48,14 @@ class MediaDatabase:
             added_at REAL DEFAULT 0
         );
 
+        CREATE TABLE IF NOT EXISTS excluded_media (
+            file_path TEXT PRIMARY KEY,
+            media_type TEXT NOT NULL DEFAULT 'video',
+            file_size INTEGER DEFAULT 0,
+            modified_at_ns INTEGER DEFAULT 0,
+            excluded_at REAL DEFAULT 0
+        );
+
         CREATE TABLE IF NOT EXISTS watched_folders (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             folder_path TEXT UNIQUE NOT NULL,
@@ -141,7 +149,11 @@ class MediaDatabase:
     def get_scan_cache(self) -> dict[str, tuple[int, int]]:
         """Return file size and modification time for incremental library scanning."""
         cur = self.conn.execute(
-            "SELECT file_path, file_size, modified_at_ns FROM media_items"
+            """
+            SELECT file_path, file_size, modified_at_ns FROM media_items
+            UNION ALL
+            SELECT file_path, file_size, modified_at_ns FROM excluded_media
+            """
         )
         cache = {}
         for row in cur.fetchall():
@@ -154,6 +166,24 @@ class MediaDatabase:
 
     def upsert_media(self, item: dict, commit: bool = True) -> int:
         norm_path = os.path.normpath(item["file_path"])
+        excluded = self.conn.execute(
+            "SELECT 1 FROM excluded_media WHERE file_path = ?",
+            (norm_path,),
+        ).fetchone()
+        if excluded:
+            # Keep the exclusion cache current if the file changes on disk.
+            self.conn.execute(
+                "UPDATE excluded_media SET file_size = ?, modified_at_ns = ? WHERE file_path = ?",
+                (
+                    item.get("file_size", 0),
+                    item.get("modified_at_ns", 0),
+                    norm_path,
+                ),
+            )
+            if commit:
+                self.conn.commit()
+            return 0
+
         now = time.time()
         cur = self.conn.cursor()
         cur.execute("SELECT id, poster_path FROM media_items WHERE file_path = ?", (norm_path,))
@@ -300,6 +330,83 @@ class MediaDatabase:
     def delete_media(self, media_id: int):
         self.conn.execute("DELETE FROM media_items WHERE id = ?", (media_id,))
         self.conn.commit()
+
+    def _exclude_and_delete_media_rows(self, where_sql: str, params: list) -> int:
+        """Remove matching records from the library without deleting disk files."""
+        rows = self.conn.execute(
+            f"""
+            SELECT id, file_path, media_type, file_size, modified_at_ns
+            FROM media_items
+            WHERE {where_sql}
+            """,
+            params,
+        ).fetchall()
+        if not rows:
+            return 0
+
+        now = time.time()
+        self.conn.executemany(
+            """
+            INSERT OR REPLACE INTO excluded_media
+                (file_path, media_type, file_size, modified_at_ns, excluded_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            [
+                (
+                    os.path.normpath(row["file_path"]),
+                    row["media_type"],
+                    int(row["file_size"] or 0),
+                    int(row["modified_at_ns"] or 0),
+                    now,
+                )
+                for row in rows
+            ],
+        )
+        self.conn.executemany(
+            "DELETE FROM media_items WHERE id = ?",
+            [(row["id"],) for row in rows],
+        )
+        self.conn.commit()
+        return len(rows)
+
+    def remove_video_media(self, media_ids: list[int]) -> int:
+        """Remove selected video entries from the library, preserving their files."""
+        ids = sorted({int(media_id) for media_id in media_ids if media_id is not None})
+        if not ids:
+            return 0
+        placeholders = ",".join("?" for _ in ids)
+        return self._exclude_and_delete_media_rows(
+            f"media_type = ? AND id IN ({placeholders})",
+            ["video", *ids],
+        )
+
+    def clear_video_media(self) -> int:
+        """Clear all video entries from the library without touching the files."""
+        return self._exclude_and_delete_media_rows("media_type = ?", ["video"])
+
+    def restore_excluded_media(self, file_path: str) -> bool:
+        """Allow one explicitly opened file to be indexed again."""
+        norm_path = os.path.normpath(file_path)
+        cur = self.conn.execute(
+            "DELETE FROM excluded_media WHERE file_path = ?",
+            (norm_path,),
+        )
+        if cur.rowcount:
+            self.conn.commit()
+            return True
+        return False
+
+    def restore_excluded_media_in_folder(self, folder_path: str) -> int:
+        """Allow files under a folder to be indexed when the user adds it again."""
+        folder = os.path.normpath(folder_path)
+        prefix = folder + os.sep
+        cur = self.conn.execute(
+            "DELETE FROM excluded_media WHERE substr(file_path, 1, ?) = ?",
+            (len(prefix), prefix),
+        )
+        if cur.rowcount:
+            self.conn.commit()
+        return max(0, cur.rowcount)
 
     def prune_missing_files(self) -> int:
         cur = self.conn.execute("SELECT id, file_path FROM media_items")
