@@ -841,14 +841,46 @@ class KraiMainWindow(QMainWindow):
         library_layout = QVBoxLayout(library_panel)
         library_layout.setContentsMargins(10, 8, 10, 10)
         library_layout.setSpacing(6)
+        library_header = QHBoxLayout()
         library_title = QLabel("МЕДИАТЕКА ВИДЕО")
         library_title.setStyleSheet("color: #C7D2DC; font-size: 10px; font-weight: 800; letter-spacing: 1px;")
-        library_layout.addWidget(library_title)
+        library_header.addWidget(library_title)
+        library_header.addStretch()
+        self.video_library_count_lbl = QLabel("0 видео")
+        self.video_library_count_lbl.setStyleSheet("color: #AEBBC6; font-size: 10px;")
+        library_header.addWidget(self.video_library_count_lbl)
+        library_layout.addLayout(library_header)
+
+        library_actions = QHBoxLayout()
+        library_actions.setSpacing(5)
+        self.video_select_all_btn = QPushButton("Выбрать всё")
+        self.video_select_all_btn.setProperty("class", "GlassButton")
+        self.video_select_all_btn.setToolTip("Выбрать все видео в медиатеке или снять выделение")
+        self.video_select_all_btn.clicked.connect(self.toggle_video_library_select_all)
+        library_actions.addWidget(self.video_select_all_btn)
+
+        self.video_delete_selected_btn = QPushButton("Удалить выбранное")
+        self.video_delete_selected_btn.setProperty("class", "GlassButton")
+        self.video_delete_selected_btn.setToolTip("Убрать выбранные записи из медиатеки; файлы на диске останутся")
+        self.video_delete_selected_btn.clicked.connect(self.delete_selected_video_media)
+        library_actions.addWidget(self.video_delete_selected_btn)
+
+        self.video_clear_library_btn = QPushButton("Очистить медиатеку")
+        self.video_clear_library_btn.setProperty("class", "NeonSecondary")
+        self.video_clear_library_btn.setToolTip("Убрать все видео из медиатеки, не удаляя файлы и очередь просмотра")
+        self.video_clear_library_btn.clicked.connect(self.clear_video_library)
+        library_actions.addWidget(self.video_clear_library_btn)
+        library_layout.addLayout(library_actions)
+
+        self.video_library_selection_lbl = QLabel("Выбрано: 0")
+        self.video_library_selection_lbl.setStyleSheet("color: #AEBBC6; font-size: 10px;")
+        library_layout.addWidget(self.video_library_selection_lbl)
 
         self.video_list = QListWidget()
         self.video_list.setObjectName("VideoLibraryList")
         self.video_list.setAlternatingRowColors(True)
-        self.video_list.setSelectionMode(QListWidget.SingleSelection)
+        self.video_list.setSelectionMode(QListWidget.MultiSelection)
+        self.video_list.itemSelectionChanged.connect(self._update_video_library_controls)
         video_list_style = """
             QListWidget {
                 background: rgba(13, 19, 25, 150);
@@ -1880,6 +1912,96 @@ class KraiMainWindow(QMainWindow):
             row.setData(Qt.UserRole, item)
             row.setToolTip(item.get("file_path", ""))
             self.video_list.addItem(row)
+        self._update_video_library_controls()
+
+    def _update_video_library_controls(self):
+        if not hasattr(self, "video_list"):
+            return
+        total = self.video_list.count()
+        selected = len(self.video_list.selectedItems())
+        scanner = getattr(self, "scanner", None)
+        scanning = bool(scanner and scanner.isRunning())
+        self.video_library_count_lbl.setText(f"{total} видео")
+        self.video_library_selection_lbl.setText(f"Выбрано: {selected}")
+        self.video_select_all_btn.setText(
+            "Снять выбор" if total and selected == total else "Выбрать всё"
+        )
+        self.video_select_all_btn.setEnabled(total > 0 and not scanning)
+        self.video_delete_selected_btn.setEnabled(selected > 0 and not scanning)
+        self.video_clear_library_btn.setEnabled(total > 0 and not scanning)
+
+    def toggle_video_library_select_all(self):
+        if not self.video_list.count():
+            return
+        if len(self.video_list.selectedItems()) == self.video_list.count():
+            self.video_list.clearSelection()
+        else:
+            self.video_list.selectAll()
+        self._update_video_library_controls()
+
+    def _video_library_scan_in_progress(self) -> bool:
+        scanner = getattr(self, "scanner", None)
+        if scanner and scanner.isRunning():
+            QMessageBox.information(
+                self,
+                "Идёт сканирование",
+                "Дождитесь окончания сканирования папок, затем повторите действие.",
+            )
+            return True
+        return False
+
+    def delete_selected_video_media(self):
+        if self._video_library_scan_in_progress():
+            return
+        rows = self.video_list.selectedItems()
+        media_ids = [
+            int(item.data(Qt.UserRole).get("id"))
+            for item in rows
+            if isinstance(item.data(Qt.UserRole), dict)
+            and item.data(Qt.UserRole).get("id") is not None
+        ]
+        if not media_ids:
+            NeonToast(self, "Сначала выберите видео", is_error=True)
+            return
+
+        answer = QMessageBox.question(
+            self,
+            "Удалить выбранное видео",
+            f"Убрать {len(media_ids)} видео из медиатеки?\n\n"
+            "Сами видеофайлы на диске и очередь просмотра останутся без изменений.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+
+        removed = self.db.remove_video_media(media_ids)
+        self.refresh_all_views()
+        NeonToast(self, f"Из медиатеки удалено: {removed}")
+
+    def clear_video_library(self):
+        if self._video_library_scan_in_progress():
+            return
+        count = self.video_list.count()
+        if count <= 0:
+            NeonToast(self, "Медиатека видео уже пуста")
+            return
+
+        answer = QMessageBox.question(
+            self,
+            "Очистить медиатеку видео",
+            f"Убрать все видео ({count}) из медиатеки?\n\n"
+            "Файлы на диске и отдельная очередь просмотра не удаляются. "
+            "Чтобы вернуть видео в медиатеку, повторно добавьте папку или откройте файл.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+
+        removed = self.db.clear_video_media()
+        self.refresh_all_views()
+        NeonToast(self, f"Медиатека очищена: удалено записей {removed}")
 
     def _play_video_list_item(self, row: QListWidgetItem):
         item = row.data(Qt.UserRole)
@@ -2576,6 +2698,7 @@ class KraiMainWindow(QMainWindow):
         for p in paths:
             if os.path.isfile(p) and classify_file(p):
                 meta = extract_metadata(p)
+                self.db.restore_excluded_media(p)
                 self.db.upsert_media(meta)
                 added.append(self.db.get_media_by_path(p) or meta)
             elif os.path.isdir(p):
@@ -2619,6 +2742,7 @@ class KraiMainWindow(QMainWindow):
     def dialog_add_folder(self):
         folder = QFileDialog.getExistingDirectory(self, "Выберите папку для сканирования")
         if folder:
+            self.db.restore_excluded_media_in_folder(folder)
             self.db.add_watched_folder(folder)
             self.start_folder_scan([folder])
 
@@ -2672,6 +2796,7 @@ class KraiMainWindow(QMainWindow):
         self.scanner.progress.connect(lambda pct, fn: self.scan_status_lbl.setText(f"Сканирование {pct}%: {fn}"))
         self.scanner.finished_scan.connect(self._on_folder_scan_finished)
         self.scanner.start()
+        self._update_video_library_controls()
 
     def _on_folder_scan_finished(self, count: int):
         self.scan_status_lbl.setText(
@@ -2682,6 +2807,7 @@ class KraiMainWindow(QMainWindow):
         if folder:
             self._append_video_folder_to_queue(folder)
         self.refresh_all_views()
+        QTimer.singleShot(0, self._update_video_library_controls)
         if self._pending_folder_scans:
             folders, queue_folder = self._pending_folder_scans.pop(0)
             QTimer.singleShot(
