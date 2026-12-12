@@ -55,6 +55,7 @@ EQ_PRESETS: dict[str, tuple[float, list[float]]] = {
 
 class KraiPlaybackEngine(QObject):
     state_changed = Signal(str)          # playing, paused, stopped, ended
+    media_ended = Signal()                # reliable LibVLC MediaPlayerEndReached event
     position_changed = Signal(int, int)  # current_ms, duration_ms
     media_loaded = Signal(dict)          # metadata / track info
     tracks_updated = Signal(list, list)  # audio_tracks [(id, name)], sub_tracks [(id, name)]
@@ -94,6 +95,9 @@ class KraiPlaybackEngine(QObject):
         self._crossfade_muted = False
         self._crossfade_profile = "standard"
         self._crossfade_last_progress = 0.0
+        self._event_manager = None
+        self._last_media_position_ms = 0
+        self._last_media_duration_ms = 0
         self._crossfade_timer = QTimer(self)
         self._crossfade_timer.setInterval(10)
         self._crossfade_timer.setTimerType(Qt.TimerType.PreciseTimer)
@@ -122,6 +126,16 @@ class KraiPlaybackEngine(QObject):
             ]
             self.instance = vlc.Instance(args)
             self.player = self.instance.media_player_new()
+            # LibVLC's EndReached event is more reliable than polling State.Ended,
+            # which may be missed on short audio files or backend state transitions.
+            try:
+                self._event_manager = self.player.event_manager()
+                self._event_manager.event_attach(
+                    self.vlc.EventType.MediaPlayerEndReached,
+                    self._on_media_end_reached,
+                )
+            except Exception:
+                self._event_manager = None
             # The video surface is embedded in Qt. Let Qt receive mouse and
             # keyboard events so double-click, right-click menus and shortcuts
             # work instead of being consumed by LibVLC's native video input.
@@ -134,6 +148,11 @@ class KraiPlaybackEngine(QObject):
                 f"Ошибка инициализации мультимедийного движка LibVLC: {exc}. "
                 "Убедитесь, что библиотеки VLC находятся в папке приложения."
             )
+
+    def _on_media_end_reached(self, _event):
+        # LibVLC can invoke callbacks outside the Qt GUI thread. Emitting a Qt
+        # signal marshals the slot safely to the receiver's thread.
+        self.media_ended.emit()
 
     def set_video_output(self, win_id: int):
         self.video_widget_id = win_id
@@ -516,6 +535,8 @@ class KraiPlaybackEngine(QObject):
 
         self.current_path = os.path.normpath(file_path)
         self.current_media_info = media_info or {"file_path": self.current_path, "title": Path(file_path).stem}
+        self._last_media_position_ms = 0
+        self._last_media_duration_ms = 0
         self._pending_seek_ms = max(0, int(resume_ms))
         self._pending_start_paused = bool(start_paused)
         if self.current_media_info.get("media_type") == "audio":
@@ -833,6 +854,8 @@ class KraiPlaybackEngine(QObject):
                 self.state_changed.emit("playing")
 
             if dur > 0 and cur >= 0:
+                self._last_media_position_ms = max(0, int(cur))
+                self._last_media_duration_ms = max(0, int(dur))
                 self.position_changed.emit(cur, dur)
 
         elif state == self.vlc.State.Paused:
@@ -847,6 +870,23 @@ class KraiPlaybackEngine(QObject):
             if self._crossfade_player is not None:
                 return
             if self._last_state != "ended":
+                self._last_state = "ended"
+                self._set_audio_spectrum_active(False)
+                self.spectrum_updated.emit([0.015] * 32)
+                self.state_changed.emit("ended")
+
+        elif state == self.vlc.State.Stopped:
+            # Some LibVLC builds report Stopped after natural EOF instead of
+            # Ended. Distinguish that from an explicit user stop using the last
+            # position observed while playback was still active.
+            duration = self._last_media_duration_ms
+            position = self._last_media_position_ms
+            if (
+                self._crossfade_player is None
+                and self._last_state == "playing"
+                and duration > 0
+                and position >= max(0, duration - 2200)
+            ):
                 self._last_state = "ended"
                 self._set_audio_spectrum_active(False)
                 self.spectrum_updated.emit([0.015] * 32)

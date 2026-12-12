@@ -4,7 +4,7 @@ import json
 import random
 import re
 import sys
-from PySide6.QtCore import Qt, QSize, QTimer, QPropertyAnimation, QEasingCurve, QAbstractNativeEventFilter, QCoreApplication, Signal
+from PySide6.QtCore import Qt, QSize, QTimer, QPropertyAnimation, QEasingCurve, QAbstractNativeEventFilter, QCoreApplication, QItemSelectionModel, Signal
 from PySide6.QtGui import QIcon, QPixmap, QKeySequence, QShortcut, QDragEnterEvent, QDropEvent, QCursor, QFont
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
@@ -1898,6 +1898,7 @@ class KraiMainWindow(QMainWindow):
         self.engine.state_changed.connect(self.on_engine_state_changed)
         self.engine.position_changed.connect(self.on_engine_position_changed)
         self.engine.media_loaded.connect(self.on_engine_media_loaded)
+        self.engine.media_ended.connect(self._handle_track_finished)
         self.engine.tracks_updated.connect(self.on_tracks_updated)
         self.engine.error_occurred.connect(lambda msg: NeonToast(self, msg, is_error=True))
         self.engine.crossfade_cancelled.connect(self.on_crossfade_cancelled)
@@ -2202,22 +2203,31 @@ class KraiMainWindow(QMainWindow):
             os.path.normcase(os.path.abspath(current_path))
             if current_path else ""
         )
-        if current_key:
-            for index in range(self.music_list.count()):
-                row = self.music_list.item(index)
-                track = row.data(Qt.UserRole) or {}
-                track_path = track.get("file_path", "")
-                track_key = (
-                    os.path.normcase(os.path.abspath(track_path))
-                    if track_path else ""
-                )
-                if track_key == current_key:
-                    self.music_list.setCurrentItem(row)
-                    self.music_list.scrollToItem(row, QListWidget.EnsureVisible)
-                    return
+        # QListWidget.setCurrentItem(item) alone does not clear the previous
+        # selected row. Use ClearAndSelect so the white highlight always follows
+        # the file that the engine is actually playing.
+        self.music_list.blockSignals(True)
+        try:
+            if current_key:
+                for index in range(self.music_list.count()):
+                    row = self.music_list.item(index)
+                    track = row.data(Qt.UserRole) or {}
+                    track_path = track.get("file_path", "")
+                    track_key = (
+                        os.path.normcase(os.path.abspath(track_path))
+                        if track_path else ""
+                    )
+                    if track_key == current_key:
+                        self.music_list.setCurrentItem(
+                            row, QItemSelectionModel.ClearAndSelect
+                        )
+                        self.music_list.scrollToItem(row, QListWidget.EnsureVisible)
+                        return
 
-        self.music_list.clearSelection()
-        self.music_list.setCurrentItem(None)
+            self.music_list.clearSelection()
+            self.music_list.setCurrentItem(None)
+        finally:
+            self.music_list.blockSignals(False)
 
     def _populate_video_list(self, items: list[dict]):
         self.video_list.clear()
@@ -2597,23 +2607,72 @@ class KraiMainWindow(QMainWindow):
         if paths:
             self.add_music_paths_to_playlist(paths)
 
+    def _find_queue_index_for_current_media(self) -> int:
+        current_path = getattr(self.engine, "current_path", "") or ""
+        if not current_path:
+            return -1
+        current_key = os.path.normcase(os.path.abspath(current_path))
+        return next(
+            (
+                index for index, item in enumerate(self.play_queue)
+                if item.get("file_path")
+                and os.path.normcase(os.path.abspath(item["file_path"])) == current_key
+            ),
+            -1,
+        )
+
     def play_next(self):
         if not self.play_queue:
             return
+        # Recover the active row from the actual engine path before incrementing.
+        # This prevents an outdated queue_index from skipping or replaying tracks.
+        active_index = self._find_queue_index_for_current_media()
+        if active_index >= 0:
+            self.queue_index = active_index
+        elif not (0 <= self.queue_index < len(self.play_queue)):
+            self.queue_index = -1
+
         current_type = (self.engine.current_media_info or {}).get("media_type")
-        # Video folders are ordered episode queues; keep their natural episode order.
         if self.shuffle_enabled and len(self.play_queue) > 1 and current_type != "video":
             candidates = [i for i in range(len(self.play_queue)) if i != self.queue_index]
             self.queue_index = random.choice(candidates)
         else:
             self.queue_index = (self.queue_index + 1) % len(self.play_queue)
-        self.play_media_item(self.play_queue[self.queue_index], queue=self.play_queue, prompt_resume=False)
+        next_item = self.play_queue[self.queue_index]
+        self.play_media_item(next_item, queue=self.play_queue, prompt_resume=False)
 
     def play_previous(self):
         if not self.play_queue:
             return
         self.queue_index = (self.queue_index - 1) % len(self.play_queue)
         self.play_media_item(self.play_queue[self.queue_index], queue=self.play_queue, prompt_resume=False)
+
+    def _handle_track_finished(self):
+        """Advance once for a natural end, regardless of which VLC end signal arrived."""
+        if self.engine.crossfade_active or not self.engine.current_path:
+            return
+        ended_path = os.path.normcase(os.path.abspath(self.engine.current_path))
+        if getattr(self, "_last_auto_advanced_path", None) == ended_path:
+            return
+        self._last_auto_advanced_path = ended_path
+
+        if self.repeat_mode == "one":
+            self.engine.load_and_play(self.engine.current_path, self.engine.current_media_info, 0)
+            return
+
+        if not self.play_queue:
+            return
+
+        current_index = self._find_queue_index_for_current_media()
+        if current_index >= 0:
+            self.queue_index = current_index
+        has_next = (
+            self.repeat_mode == "all"
+            or (self.shuffle_enabled and len(self.play_queue) > 1)
+            or self.queue_index + 1 < len(self.play_queue)
+        )
+        if has_next:
+            self.play_next()
 
     def on_engine_state_changed(self, state: str):
         icon = "pause" if state == "playing" else "play"
@@ -2624,11 +2683,8 @@ class KraiMainWindow(QMainWindow):
             self.visualizer_fullscreen_play_pause_btn.set_icon_name(icon)
         if state in ("paused", "ended"):
             self.save_current_progress()
-        if state == "ended" and not self.engine.crossfade_active:
-            if self.repeat_mode == "one" and self.engine.current_path:
-                self.engine.load_and_play(self.engine.current_path, self.engine.current_media_info, 0)
-            elif self.repeat_mode == "all" or self.queue_index + 1 < len(self.play_queue):
-                self.play_next()
+        if state == "ended":
+            self._handle_track_finished()
 
     def on_engine_position_changed(self, cur_ms: int, dur_ms: int):
         if not self._is_seeking and dur_ms > 0:
@@ -2678,6 +2734,8 @@ class KraiMainWindow(QMainWindow):
         self._crossfade_starting = False
 
     def on_engine_media_loaded(self, info: dict):
+        # A new current media item begins a new natural-end de-duplication cycle.
+        self._last_auto_advanced_path = None
         self.now_title_lbl.setText(info.get("title", "Без названия"))
         self.now_sub_lbl.setText(info.get("artist", ""))
         self.video_meta_lbl.setText(f"🎬 {info.get('title', '')} {info.get('resolution', '')}")
