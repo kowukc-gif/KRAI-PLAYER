@@ -5,7 +5,7 @@ import random
 import re
 import sys
 from PySide6.QtCore import Qt, QSize, QTimer, QPropertyAnimation, QEasingCurve, QAbstractNativeEventFilter, QCoreApplication, Signal
-from PySide6.QtGui import QIcon, QPixmap, QKeySequence, QShortcut, QDragEnterEvent, QDropEvent, QCursor, QFont
+from PySide6.QtGui import QColor, QIcon, QPixmap, QKeySequence, QShortcut, QDragEnterEvent, QDropEvent, QCursor, QFont
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QFrame, QStackedWidget, QLineEdit, QComboBox, QSlider, QProgressBar, QFileDialog,
@@ -1388,6 +1388,33 @@ class KraiMainWindow(QMainWindow):
         sc_row.addStretch()
         pl.addLayout(sc_row)
 
+        # The current application has one compact/mini transport-only mode.
+        opacity_row = QHBoxLayout()
+        opacity_row.addWidget(QLabel("Прозрачность мини/компактного режима:"))
+        self.mini_opacity_slider = QSlider(Qt.Horizontal)
+        self.mini_opacity_slider.setRange(10, 100)
+        self.mini_opacity_slider.setSingleStep(5)
+        self.mini_opacity_slider.setPageStep(10)
+        self.mini_opacity_slider.setFixedWidth(220)
+        try:
+            saved_mini_opacity = int(self.db.get_setting("mini_window_opacity", "100"))
+        except (TypeError, ValueError):
+            saved_mini_opacity = 100
+        saved_mini_opacity = max(10, min(100, saved_mini_opacity))
+        self.mini_opacity_slider.setValue(saved_mini_opacity)
+        self.mini_opacity_lbl = QLabel(f"{saved_mini_opacity}%")
+        self.mini_opacity_slider.valueChanged.connect(self.on_mini_opacity_changed)
+        opacity_row.addWidget(self.mini_opacity_slider)
+        opacity_row.addWidget(self.mini_opacity_lbl)
+        opacity_row.addStretch()
+        pl.addLayout(opacity_row)
+
+        opacity_hint = QLabel(
+            "Прозрачность применяется плавно при изменении ползунка и сохраняется после перезапуска."
+        )
+        opacity_hint.setStyleSheet("color: #AEBBC6; font-size: 11px;")
+        pl.addWidget(opacity_hint)
+
         self.folders_list = QListWidget()
         pl.addWidget(self.folders_list, 1)
 
@@ -1506,6 +1533,8 @@ class KraiMainWindow(QMainWindow):
             self._normal_window_size = QSize(self.size())
             self._normal_minimum_size = QSize(self.minimumSize())
             self._mini_mode = True
+            opacity = max(10, min(100, int(self.db.get_setting("mini_window_opacity", "100"))))
+            self.setWindowOpacity(opacity / 100.0)
 
             self.main_content.hide()
             for widget in (
@@ -1531,6 +1560,7 @@ class KraiMainWindow(QMainWindow):
             return
 
         self._mini_mode = False
+        self.setWindowOpacity(1.0)
         self.main_content.show()
         for widget in (
             self.now_title_lbl,
@@ -1984,6 +2014,14 @@ class KraiMainWindow(QMainWindow):
     def on_crossfade_profile_changed(self, index: int):
         profile = self.crossfade_profile_combo.itemData(index) or "standard"
         self.db.set_setting("crossfade_profile", str(profile))
+
+    def on_mini_opacity_changed(self, percent: int):
+        """Persist mini-window opacity and apply it immediately while mini mode is active."""
+        percent = max(10, min(100, int(percent)))
+        self.mini_opacity_lbl.setText(f"{percent}%")
+        self.db.set_setting("mini_window_opacity", str(percent))
+        if self._mini_mode:
+            self.setWindowOpacity(percent / 100.0)
 
     def apply_ui_scale(self, *_):
         """Apply and persist the selected interface scale."""
