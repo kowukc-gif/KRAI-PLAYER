@@ -3474,9 +3474,22 @@ class KraiMainWindow(QMainWindow):
             self.play_media_item(item.data(Qt.UserRole))
 
     def on_music_item_double_clicked(self, item: QListWidgetItem):
-        if item.data(Qt.UserRole):
-            tracks = [self.music_list.item(i).data(Qt.UserRole) for i in range(self.music_list.count())]
-            self.play_media_item(item.data(Qt.UserRole), queue=tracks)
+        # A single click only changes the visual selection. Playback is
+        # deliberately started exclusively by the double-click signal.
+        track = item.data(Qt.UserRole)
+        if not isinstance(track, dict) or not track.get("file_path"):
+            return
+
+        # Folder headers/group rows have no playable payload; keep them out
+        # of the playback queue so next/previous navigation stays on tracks.
+        tracks = []
+        for index in range(self.music_list.count()):
+            row = self.music_list.item(index)
+            payload = row.data(Qt.UserRole)
+            if isinstance(payload, dict) and payload.get("file_path"):
+                tracks.append(payload)
+
+        self.play_media_item(track, queue=tracks)
 
     def dialog_add_item_to_playlist(self, item: dict):
         pls = self.db.get_playlists()
