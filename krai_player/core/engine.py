@@ -101,6 +101,8 @@ class KraiPlaybackEngine(QObject):
         self._event_manager = None
         self._last_media_position_ms = 0
         self._last_media_duration_ms = 0
+        self._position_clock_base_ms = 0
+        self._position_clock_started_at = time.monotonic()
         self._crossfade_timer = QTimer(self)
         self._crossfade_timer.setInterval(20)
         self._crossfade_timer.setTimerType(Qt.TimerType.PreciseTimer)
@@ -584,8 +586,9 @@ class KraiPlaybackEngine(QObject):
 
         self.current_path = os.path.normpath(file_path)
         self.current_media_info = media_info or {"file_path": self.current_path, "title": Path(file_path).stem}
-        self._last_media_position_ms = 0
+        self._last_media_position_ms = max(0, int(resume_ms))
         self._last_media_duration_ms = 0
+        self._reset_position_fallback_clock(self._last_media_position_ms)
         self._pending_seek_ms = max(0, int(resume_ms))
         self._pending_start_paused = bool(start_paused)
         if self.current_media_info.get("media_type") == "audio":
@@ -634,6 +637,8 @@ class KraiPlaybackEngine(QObject):
         active_player = self._crossfade_player or self.player
         state = active_player.get_state()
         if state == self.vlc.State.Playing:
+            self._last_media_position_ms = max(0, self.get_position_ms())
+            self._reset_position_fallback_clock(self._last_media_position_ms)
             self.player.pause()
             if self._crossfade_player is not None:
                 self._crossfade_player.pause()
@@ -659,6 +664,7 @@ class KraiPlaybackEngine(QObject):
             elif state == self.vlc.State.Ended and self.current_path:
                 self.load_and_play(self.current_path, self.current_media_info, 0)
             else:
+                self._reset_position_fallback_clock(self._last_media_position_ms)
                 self.player.play()
                 self._last_state = "playing"
                 self._set_audio_spectrum_active(True)
@@ -671,6 +677,8 @@ class KraiPlaybackEngine(QObject):
     def pause(self):
         if self.player and (self.player.is_playing() or self._last_state == "playing"):
             self._pending_start_paused = False
+            self._last_media_position_ms = max(0, self.get_position_ms())
+            self._reset_position_fallback_clock(self._last_media_position_ms)
             self.player.pause()
             if self._crossfade_player is not None:
                 self._crossfade_player.pause()
@@ -697,6 +705,7 @@ class KraiPlaybackEngine(QObject):
             self.state_changed.emit("playing")
         elif not self.player.is_playing():
             self._pending_start_paused = False
+            self._reset_position_fallback_clock(self._last_media_position_ms)
             self.player.play()
             self._last_state = "playing"
             self._set_audio_spectrum_active(True)
@@ -708,6 +717,8 @@ class KraiPlaybackEngine(QObject):
             self._pending_start_paused = False
             self.player.stop()
             self._last_state = "stopped"
+            self._last_media_position_ms = 0
+            self._reset_position_fallback_clock(0)
             self._set_audio_spectrum_active(False)
             self.spectrum_updated.emit([0.015] * 32)
             self.state_changed.emit("stopped")
@@ -723,6 +734,7 @@ class KraiPlaybackEngine(QObject):
             self.player.set_time(clamped)
             self._last_media_position_ms = clamped
             self._last_media_duration_ms = dur
+            self._reset_position_fallback_clock(clamped)
             self.position_changed.emit(clamped, dur)
 
     def seek_relative_ms(self, delta_ms: int):
@@ -878,6 +890,31 @@ class KraiPlaybackEngine(QObject):
             pass
         return max((value for value in candidates if value > 0), default=0)
 
+    def _reset_position_fallback_clock(self, position_ms: int | None = None):
+        """Anchor the monotonic fallback clock to a confirmed media position."""
+        if position_ms is None:
+            position_ms = self._last_media_position_ms
+        self._position_clock_base_ms = max(0, int(position_ms or 0))
+        self._position_clock_started_at = time.monotonic()
+
+    def _fallback_playback_position_ms(self, duration_ms: int = 0) -> int:
+        """Estimate elapsed playback only while VLC reports Playing but no clock."""
+        cached = max(0, int(self._last_media_position_ms))
+        if self._last_state != "playing":
+            return cached
+
+        elapsed_ms = max(
+            0, int((time.monotonic() - self._position_clock_started_at) * 1000)
+        )
+        # Give LibVLC a short startup window before using the wall-clock fallback.
+        if elapsed_ms < 900:
+            return cached
+
+        estimated = max(cached, self._position_clock_base_ms + elapsed_ms)
+        if duration_ms > 0:
+            estimated = min(estimated, int(duration_ms))
+        return estimated
+
     def get_position_ms(self) -> int:
         if not self.player:
             return 0
@@ -885,8 +922,10 @@ class KraiPlaybackEngine(QObject):
             current = int(self.player.get_time())
         except Exception:
             current = -1
-        if current >= 0:
+        if current > 0:
             return current
+        if self._last_state == "playing":
+            return self._fallback_playback_position_ms(self.get_duration_ms())
         return max(0, int(self._last_media_position_ms))
 
     def get_duration_ms(self) -> int:
@@ -920,22 +959,38 @@ class KraiPlaybackEngine(QObject):
             except Exception:
                 cur = -1
 
-            # VLC can briefly return -1/0 while the audio clock and metadata
-            # are initializing. Preserve the last confirmed values instead of
-            # leaving the UI frozen at 00:00 until the user seeks manually.
-            if cur < 0:
-                cur = self._last_media_position_ms
-            elif cur == 0 and self._last_media_position_ms > 0:
-                cur = self._last_media_position_ms
+            # Some LibVLC builds keep get_time() at zero even while the stream
+            # is Playing. Ask for the normalized playback position as a second
+            # source before falling back to the monotonic playback clock.
+            if cur <= 0 and dur > 0:
+                try:
+                    ratio = float(self.player.get_position())
+                except Exception:
+                    ratio = 0.0
+                if 0.0 < ratio <= 1.0:
+                    cur = int(ratio * dur)
+
+            used_clock_fallback = False
+            if cur <= 0:
+                fallback_position = self._fallback_playback_position_ms(dur)
+                if fallback_position > 0:
+                    cur = fallback_position
+                    used_clock_fallback = True
+                else:
+                    cur = max(0, int(self._last_media_position_ms))
 
             if self._pending_seek_ms > 0 and dur > 0:
                 seek_to = min(self._pending_seek_ms, max(0, dur - 2000))
                 self._pending_seek_ms = 0
                 self.player.set_time(seek_to)
                 cur = seek_to
+                self._reset_position_fallback_clock(seek_to)
+                used_clock_fallback = False
 
             if self._pending_start_paused:
                 self._pending_start_paused = False
+                self._last_media_position_ms = max(0, int(cur))
+                self._reset_position_fallback_clock(self._last_media_position_ms)
                 self.player.pause()
                 self._last_state = "paused"
                 self._set_audio_spectrum_active(False)
@@ -951,9 +1006,10 @@ class KraiPlaybackEngine(QObject):
                 self.state_changed.emit("playing")
 
             if dur > 0 and cur >= 0:
-                # A successful VLC reading refreshes both cached values. If
-                # only one is temporarily unavailable, the fallback above
-                # keeps position/time labels moving rather than resetting.
+                # Keep the fallback anchor tied to real VLC readings. When
+                # VLC's clock is stuck at zero, let monotonic time advance it.
+                if not used_clock_fallback and cur > 0:
+                    self._reset_position_fallback_clock(cur)
                 self._last_media_position_ms = max(0, int(cur))
                 self._last_media_duration_ms = max(0, int(dur))
                 self.position_changed.emit(cur, dur)
