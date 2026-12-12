@@ -1537,7 +1537,6 @@ class KraiMainWindow(QMainWindow):
 
         next_btn = PremiumIconButton("next")
         next_btn.setProperty("class", "TransportBtn")
-        next_btn.setToolTip("Следующий файл")
         next_btn.clicked.connect(self.play_next)
         transport.addWidget(next_btn)
 
