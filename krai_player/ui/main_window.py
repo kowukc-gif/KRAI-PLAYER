@@ -2303,6 +2303,40 @@ class KraiMainWindow(QMainWindow):
             row.setToolTip(item.get("file_path", ""))
             self.video_list.addItem(row)
         self._update_video_library_controls()
+        self._sync_video_list_current_item()
+
+    def _sync_video_list_current_item(self):
+        """Highlight the video that the playback engine is actually showing."""
+        if not hasattr(self, "video_list"):
+            return
+
+        media_info = getattr(self.engine, "current_media_info", {}) or {}
+        current_path = (
+            getattr(self.engine, "current_path", "") or ""
+            if media_info.get("media_type") == "video" else ""
+        )
+        current_key = (
+            os.path.normcase(os.path.abspath(current_path))
+            if current_path else ""
+        )
+
+        for index in range(self.video_list.count()):
+            row = self.video_list.item(index)
+            item = row.data(Qt.UserRole)
+            if not isinstance(item, dict):
+                continue
+
+            item_path = item.get("file_path", "") or ""
+            item_key = (
+                os.path.normcase(os.path.abspath(item_path))
+                if item_path else ""
+            )
+            active = bool(current_key and item_key == current_key)
+            row.setBackground(QColor("#465568") if active else QColor(0, 0, 0, 0))
+            row.setForeground(QColor("#FFFFFF") if active else QColor("#D7DEE8"))
+            font = row.font()
+            font.setBold(active)
+            row.setFont(font)
 
     def _update_video_library_controls(self):
         if not hasattr(self, "video_list"):
@@ -2514,6 +2548,8 @@ class KraiMainWindow(QMainWindow):
                 self.switch_page(target_tab, restore_playback=False)
                 if target_tab == "music":
                     self._sync_music_list_current_track()
+                else:
+                    self._sync_video_list_current_item()
                 return
         if self.engine.current_path:
             self.save_current_progress()
@@ -2575,6 +2611,8 @@ class KraiMainWindow(QMainWindow):
         self._crossfade_starting = bool(crossfade_started)
         if not crossfade_started:
             self.engine.load_and_play(target_path, db_item, resume_ms=resume_ms)
+        if target_tab == "video":
+            self._sync_video_list_current_item()
         self.db.mark_played(target_path)
 
     def play_all_music(self):
@@ -2745,6 +2783,7 @@ class KraiMainWindow(QMainWindow):
             self.play_next()
 
     def on_engine_state_changed(self, state: str):
+        self._sync_video_list_current_item()
         icon = "pause" if state == "playing" else "play"
         self.play_pause_btn.set_icon_name(icon)
         if getattr(self, "fullscreen_play_pause_btn", None):
