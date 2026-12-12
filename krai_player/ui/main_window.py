@@ -549,6 +549,16 @@ class KraiMainWindow(QMainWindow):
         self._fullscreen_cursor_timer.setInterval(60)
         self._fullscreen_cursor_timer.timeout.connect(self._poll_fullscreen_cursor)
         self._last_saved_pos = 0
+        self._music_transition_pending = False
+        self._music_fade_in_pending = False
+        self._music_fade_elapsed = 0
+        self._music_fade_duration = 0
+        self._music_fade_from = 0
+        self._music_fade_to = 0
+        self._music_fade_callback = None
+        self._music_fade_timer = QTimer(self)
+        self._music_fade_timer.setInterval(40)
+        self._music_fade_timer.timeout.connect(self._step_music_fade)
         self._mini_player: WinampMiniPlayer | None = None
         self._show_remaining_time = False
         self._closing = False
@@ -1790,21 +1800,71 @@ class KraiMainWindow(QMainWindow):
         self.queue_index = -1
         NeonToast(self, "Очередь очищена. Текущий трек продолжает играть.")
 
+    def _begin_music_fade(self, target_volume: int, duration_ms: int, callback=None):
+        self._music_fade_timer.stop()
+        self._music_fade_elapsed = 0
+        self._music_fade_duration = max(40, int(duration_ms))
+        self._music_fade_from = self.engine.get_volume()
+        self._music_fade_to = max(0, min(150, int(target_volume)))
+        self._music_fade_callback = callback
+        self._music_fade_timer.start()
+
+    def _step_music_fade(self):
+        self._music_fade_elapsed += self._music_fade_timer.interval()
+        progress = min(1.0, self._music_fade_elapsed / max(1, self._music_fade_duration))
+        # Smoothstep avoids an abrupt, linear-sounding volume ramp.
+        eased = progress * progress * (3.0 - 2.0 * progress)
+        volume = round(self._music_fade_from + (self._music_fade_to - self._music_fade_from) * eased)
+        self.engine.set_volume(volume)
+        if progress >= 1.0:
+            self._music_fade_timer.stop()
+            callback = self._music_fade_callback
+            self._music_fade_callback = None
+            if callback:
+                callback()
+
+    def _transition_to_music_item(self, item: dict):
+        self._music_transition_pending = True
+        target_volume = self.vol_slider.value()
+
+        def switch_track():
+            self._music_transition_pending = False
+            self._music_fade_in_pending = True
+            self.play_media_item(item, queue=self.play_queue)
+
+        self._begin_music_fade(0, 700, switch_track)
+
     def play_next(self):
-        if not self.play_queue:
+        if not self.play_queue or self._music_transition_pending:
             return
-        self.queue_index = random.randint(0, len(self.play_queue) - 1) if self.shuffle_enabled else (self.queue_index + 1) % len(self.play_queue)
-        self.play_media_item(self.play_queue[self.queue_index], queue=self.play_queue)
+        next_index = random.randint(0, len(self.play_queue) - 1) if self.shuffle_enabled else (self.queue_index + 1) % len(self.play_queue)
+        item = self.play_queue[next_index]
+        current_info = getattr(self.engine, "current_media_info", {}) or {}
+        if current_info.get("media_type") == "audio" and item.get("media_type") == "audio":
+            self.queue_index = next_index
+            self._transition_to_music_item(item)
+            return
+        self.queue_index = next_index
+        self.play_media_item(item, queue=self.play_queue)
 
     def play_previous(self):
-        if not self.play_queue:
+        if not self.play_queue or self._music_transition_pending:
             return
-        self.queue_index = (self.queue_index - 1) % len(self.play_queue)
-        self.play_media_item(self.play_queue[self.queue_index], queue=self.play_queue)
+        previous_index = (self.queue_index - 1) % len(self.play_queue)
+        item = self.play_queue[previous_index]
+        current_info = getattr(self.engine, "current_media_info", {}) or {}
+        if current_info.get("media_type") == "audio" and item.get("media_type") == "audio":
+            self.queue_index = previous_index
+            self._transition_to_music_item(item)
+            return
+        self.queue_index = previous_index
+        self.play_media_item(item, queue=self.play_queue)
 
     def on_engine_state_changed(self, state: str):
         self.play_pause_btn.setIcon(make_transport_icon("pause" if state == "playing" else "play", 28))
         if state == "ended":
+            if self._music_transition_pending:
+                return
             if self.repeat_mode == "one" and self.engine.current_path:
                 self.engine.load_and_play(self.engine.current_path, self.engine.current_media_info, 0)
             elif self.repeat_mode == "all" or self.queue_index + 1 < len(self.play_queue):
@@ -1830,6 +1890,16 @@ class KraiMainWindow(QMainWindow):
         self.tot_time_lbl.setText(format_ms(dur_ms))
         if abs(cur_ms - self._last_saved_pos) >= 5000 and self.engine.current_path:
             self._save_playback_progress(cur_ms, dur_ms)
+        info = getattr(self.engine, "current_media_info", {}) or {}
+        if (
+            info.get("media_type") == "audio"
+            and dur_ms > 0
+            and dur_ms - cur_ms <= 1800
+            and self.play_queue
+            and not self._music_transition_pending
+            and self.repeat_mode != "one"
+        ):
+            self.play_next()
 
     def _save_playback_progress(self, position_ms: int | None = None, duration_ms: int | None = None):
         """Persist the current audio/video position for crash recovery and normal exit."""
@@ -1856,6 +1926,10 @@ class KraiMainWindow(QMainWindow):
         self.video_meta_lbl.setText(f"🎬 {info.get('title', '')} {info.get('resolution', '')}")
         self.music_title_lbl.setText(info.get("title", ""))
         self.music_artist_lbl.setText(info.get("artist", ""))
+        if info.get("media_type") == "audio" and self._music_fade_in_pending:
+            self._music_fade_in_pending = False
+            self.engine.set_volume(0)
+            self._begin_music_fade(self.vol_slider.value(), 900)
 
     def on_seek_released(self):
         self._is_seeking = False
