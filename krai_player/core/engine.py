@@ -126,16 +126,7 @@ class KraiPlaybackEngine(QObject):
             ]
             self.instance = vlc.Instance(args)
             self.player = self.instance.media_player_new()
-            # LibVLC's EndReached event is more reliable than polling State.Ended,
-            # which may be missed on short audio files or backend state transitions.
-            try:
-                self._event_manager = self.player.event_manager()
-                self._event_manager.event_attach(
-                    self.vlc.EventType.MediaPlayerEndReached,
-                    self._on_media_end_reached,
-                )
-            except Exception:
-                self._event_manager = None
+            self._attach_end_event()
             # The video surface is embedded in Qt. Let Qt receive mouse and
             # keyboard events so double-click, right-click menus and shortcuts
             # work instead of being consumed by LibVLC's native video input.
@@ -148,6 +139,20 @@ class KraiPlaybackEngine(QObject):
                 f"Ошибка инициализации мультимедийного движка LibVLC: {exc}. "
                 "Убедитесь, что библиотеки VLC находятся в папке приложения."
             )
+
+    def _attach_end_event(self):
+        """Attach the natural-end event to whichever LibVLC player is active."""
+        self._event_manager = None
+        if self.player is None or self.vlc is None:
+            return
+        try:
+            self._event_manager = self.player.event_manager()
+            self._event_manager.event_attach(
+                self.vlc.EventType.MediaPlayerEndReached,
+                self._on_media_end_reached,
+            )
+        except Exception:
+            self._event_manager = None
 
     def _on_media_end_reached(self, _event):
         # LibVLC can invoke callbacks outside the Qt GUI thread. Emitting a Qt
@@ -500,6 +505,7 @@ class KraiPlaybackEngine(QObject):
             outgoing = self.player
             self._crossfade_timer.stop()
             self.player = incoming
+            self._attach_end_event()
             self.current_path = self._crossfade_target_path
             self.current_media_info = self._crossfade_target_info
             self._pending_seek_ms = 0
