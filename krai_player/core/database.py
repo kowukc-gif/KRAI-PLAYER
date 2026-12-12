@@ -278,6 +278,15 @@ class MediaDatabase:
         )
         self.conn.commit()
 
+    def clear_playback_positions(self, media_type: str):
+        if media_type not in ("video", "audio"):
+            return
+        self.conn.execute(
+            "UPDATE media_items SET last_position_ms = 0 WHERE media_type = ?",
+            (media_type,),
+        )
+        self.conn.commit()
+
     def mark_played(self, file_path: str):
         norm_path = os.path.normpath(file_path)
         self.conn.execute(
