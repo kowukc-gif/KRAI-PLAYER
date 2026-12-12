@@ -2333,7 +2333,7 @@ class KraiMainWindow(QMainWindow):
 
             # This background belongs only to the actual playing file.
             # Mouse selection and hover are painted separately by QListWidget.
-            row.setBackground(QColor("#344B5C") if active else QBrush(Qt.NoBrush))
+            row.setBackground(QColor("#344B5C") if active else QColor(0, 0, 0, 0))
             row.setForeground(QColor("#FFFFFF") if active else QColor("#D7DEE8"))
             font = row.font()
             font.setBold(active)
