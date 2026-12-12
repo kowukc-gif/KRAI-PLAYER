@@ -43,12 +43,13 @@ class NeonVisualizerWidget(QWidget):
         self.update()
 
     def set_mode(self,mode):
-        self.mode=mode if mode in ("spectrum","mirror","circular","bass","liquid") else "spectrum"
+        self.mode=mode if mode in ("spectrum","mirror","circular","bass","liquid","fire","speaker") else "spectrum"
         self.update()
 
     def update_bars(self,values):
         if values:
             self.bars=[max(0.02,min(1.0,float(v))) for v in values[:64]]
+            self._phase += 0.19
             self.update()
 
     def paintEvent(self,event):
@@ -66,6 +67,8 @@ class NeonVisualizerWidget(QWidget):
         elif self.mode=="circular": self._paint_circular(painter,w,h,accent)
         elif self.mode=="bass": self._paint_bass(painter,w,h,accent)
         elif self.mode=="liquid": self._paint_liquid(painter,w,h,accent)
+        elif self.mode=="fire": self._paint_fire(painter,w,h)
+        elif self.mode=="speaker": self._paint_speaker(painter,w,h,accent)
         else: self._paint_spectrum(painter,w,h,accent)
 
     def _paint_spectrum(self,painter,w,h,accent):
@@ -155,6 +158,76 @@ class NeonVisualizerWidget(QWidget):
             painter.setPen(QPen(QColor(255,255,255,42-layer*7),1.0))
             painter.drawPath(path)
 
+    def _paint_fire(self,painter,w,h):
+        """Audio-reactive flame with bass-driven tongues and treble sparks."""
+        bass=sum(self.bars[:7])/max(1,min(7,len(self.bars)))
+        mid=sum(self.bars[7:18])/max(1,len(self.bars[7:18]))
+        treble=sum(self.bars[18:])/max(1,len(self.bars[18:]))
+        baseline=h-9
+        glow=QRadialGradient(QPointF(w/2,baseline),w*0.58)
+        glow.setColorAt(0.0,QColor(255,76,12,int(28+70*bass)))
+        glow.setColorAt(0.55,QColor(180,22,5,int(12+28*bass)))
+        glow.setColorAt(1.0,QColor(30,5,4,0))
+        painter.setPen(Qt.NoPen); painter.setBrush(QBrush(glow)); painter.drawRect(self.rect())
+        count=42
+        for layer in range(3):
+            path=QPainterPath(); path.moveTo(0,baseline)
+            for i in range(count+1):
+                x=w*i/count
+                idx=min(len(self.bars)-1,int(i*len(self.bars)/count))
+                energy=self.bars[idx]
+                wave=math.sin(i*0.72+self._phase*(1.15+layer*0.24))
+                flicker=0.5+0.5*math.sin(i*1.91-self._phase*1.7+layer)
+                height=h*(0.12+0.20*energy+0.13*bass+0.08*mid)*flicker*(0.72+0.28*wave)*(1.0-layer*0.22)
+                path.lineTo(x,baseline-max(3.0,height))
+            path.lineTo(w,baseline); path.closeSubpath()
+            grad=QLinearGradient(0,baseline,0,baseline-h*0.68)
+            colors=(
+                ((0.0,QColor(255,35,5,225)),(0.55,QColor(255,104,8,190)),(1.0,QColor(255,190,25,0))),
+                ((0.0,QColor(255,94,5,190)),(0.58,QColor(255,172,18,155)),(1.0,QColor(255,232,95,0))),
+                ((0.0,QColor(255,180,28,165)),(0.6,QColor(255,226,94,115)),(1.0,QColor(255,250,180,0)))
+            )[layer]
+            for stop,color in colors: grad.setColorAt(stop,color)
+            painter.setBrush(QBrush(grad)); painter.setPen(Qt.NoPen); painter.drawPath(path)
+        for i in range(18):
+            x=((i*73.0+self._phase*(22+i%4*7))%(w+24))-12
+            travel=(self._phase*(1.8+i%3*0.55)+i*17.0)%(h*0.72)
+            radius=0.8+treble*1.8+(i%3)*0.35
+            painter.setPen(Qt.NoPen); painter.setBrush(QColor(255,190+(i%3)*18,75,int(55+treble*170)))
+            painter.drawEllipse(QPointF(x,baseline-travel),radius,radius*1.45)
+
+    def _paint_speaker(self,painter,w,h,accent):
+        """Metallic subwoofer cone with bass excursion and audio-reactive sound rings."""
+        bass=sum(self.bars[:7])/max(1,min(7,len(self.bars)))
+        treble=sum(self.bars[18:])/max(1,len(self.bars[18:]))
+        center=QPointF(w*0.5,h*0.52); outer=min(w*0.31,h*0.43)
+        pulse=0.88+bass*0.22+0.035*math.sin(self._phase*2.8)
+        for ring in range(4):
+            radius=outer*(1.35+ring*0.28)+bass*outer*0.22
+            alpha=int((42-ring*8)*(0.35+bass*0.8))
+            painter.setBrush(Qt.NoBrush); painter.setPen(QPen(QColor(accent.red(),accent.green(),accent.blue(),alpha),1.2+ring*0.35))
+            painter.drawEllipse(center,radius,radius*0.72)
+        housing=QRadialGradient(center,outer*1.42)
+        housing.setColorAt(0.0,QColor(125,139,155)); housing.setColorAt(0.62,QColor(48,59,73))
+        housing.setColorAt(0.88,QColor(13,19,27)); housing.setColorAt(1.0,QColor(115,128,144))
+        painter.setPen(QPen(QColor(225,235,246,170),1.4)); painter.setBrush(QBrush(housing))
+        painter.drawEllipse(center,outer,outer)
+        cone_radius=outer*0.78*pulse
+        cone=QRadialGradient(QPointF(center.x()-cone_radius*0.24,center.y()-cone_radius*0.28),cone_radius*1.55)
+        cone.setColorAt(0.0,QColor(185,198,211)); cone.setColorAt(0.25,QColor(83,98,116))
+        cone.setColorAt(0.68,QColor(26,35,47)); cone.setColorAt(0.9,QColor(7,11,17)); cone.setColorAt(1.0,QColor(115,130,148))
+        painter.setPen(QPen(QColor(220,230,240,135),1.1)); painter.setBrush(QBrush(cone))
+        painter.drawEllipse(center,cone_radius,cone_radius)
+        dust=QRadialGradient(center,cone_radius*0.34)
+        dust.setColorAt(0.0,QColor(225,234,244)); dust.setColorAt(0.45,QColor(98,115,135)); dust.setColorAt(1.0,QColor(25,34,46))
+        painter.setBrush(QBrush(dust)); painter.setPen(QPen(QColor(235,242,250,125),1))
+        painter.drawEllipse(center,cone_radius*0.31,cone_radius*0.31)
+        for i in range(24):
+            angle=2*math.pi*i/24-self._phase*0.10; radius=outer*1.12
+            point=QPointF(center.x()+math.cos(angle)*radius,center.y()+math.sin(angle)*radius)
+            painter.setPen(Qt.NoPen); painter.setBrush(QColor(accent.red(),accent.green(),accent.blue(),int(35+treble*190)))
+            painter.drawEllipse(point,1.3+treble*1.2,1.3+treble*1.2)
+
     def mouseDoubleClickEvent(self,event):
         if event.button() == Qt.LeftButton:
             self.double_clicked.emit()
@@ -203,6 +276,8 @@ class ImmersiveVisualizerWindow(QWidget):
         self.mode_combo.addItem("Circular Orbit","circular")
         self.mode_combo.addItem("Bass Pulse","bass")
         self.mode_combo.addItem("Liquid Waves","liquid")
+        self.mode_combo.addItem("Fire Pulse · Огонь","fire")
+        self.mode_combo.addItem("Subwoofer · Динамик","speaker")
         self.mode_combo.setCurrentIndex(max(0,self.mode_combo.findData(mode)))
         self.mode_combo.currentIndexChanged.connect(lambda:self.visualizer.set_mode(self.mode_combo.currentData()))
         self.mode_combo.setMinimumWidth(170); top.addWidget(self.mode_combo)
