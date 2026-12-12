@@ -669,6 +669,7 @@ class KraiMainWindow(QMainWindow):
         self.scanner: LibraryScannerWorker | None = None
         self.play_queue: list[dict] = []
         self._music_playlist_items: list[dict] | None = None
+        self._music_source_groups = self._load_music_source_groups()
         self._music_view_dirty = True
         self._video_playlist_items: list[dict] = []
         self._pending_folder_scans: list[tuple[list[str], str | None]] = []
@@ -2179,6 +2180,30 @@ class KraiMainWindow(QMainWindow):
         if restore_playback and key in ("video", "music"):
             self._restore_tab_playback_state(key)
 
+    def _load_music_source_groups(self) -> dict:
+        """Restore folder provenance for music entries across application restarts."""
+        try:
+            stored = json.loads(self.db.get_setting("music_source_groups", "{}") or "{}")
+            return stored if isinstance(stored, dict) else {}
+        except (TypeError, ValueError):
+            return {}
+
+    def _save_music_source_groups(self):
+        """Persist the source folder associated with each imported playlist track."""
+        groups = {}
+        for track in self._music_playlist_items or []:
+            file_path = track.get("file_path") or ""
+            group_path = track.get("_music_group_path") or ""
+            if not file_path or not group_path:
+                continue
+            key = os.path.normcase(os.path.abspath(file_path))
+            groups[key] = {
+                "path": group_path,
+                "name": track.get("_music_group_name") or os.path.basename(group_path),
+            }
+        self._music_source_groups = groups
+        self.db.set_setting("music_source_groups", json.dumps(groups, ensure_ascii=False))
+
     def refresh_all_views(self):
         search = self.search_input.text()
         sort_by = self.sort_combo.currentData() or "added_at_desc"
@@ -2215,6 +2240,17 @@ class KraiMainWindow(QMainWindow):
                 or needle in str(track.get("album", "")).casefold()
                 or needle in str(track.get("file_path", "")).casefold()
             ]
+        # Restore source-folder labels from persistent metadata. The previous
+        # implementation kept these labels only in memory, so a refresh/restart
+        # silently flattened imported folders back into a single list.
+        for track in source_tracks:
+            file_path = track.get("file_path") or ""
+            key = os.path.normcase(os.path.abspath(file_path)) if file_path else ""
+            saved_group = self._music_source_groups.get(key, {})
+            if saved_group and not track.get("_music_group_path"):
+                track["_music_group_path"] = saved_group.get("path", "")
+                track["_music_group_name"] = saved_group.get("name", "")
+
         # Keep tracks grouped by the source folder they were imported from.
         # Tracks without folder provenance remain in their original ungrouped section.
         grouped_tracks = {}
@@ -2690,6 +2726,8 @@ class KraiMainWindow(QMainWindow):
                     existing["_music_group_path"] = group_path
                     existing["_music_group_name"] = group_name
 
+        # Persist folder provenance so group headers survive list rebuilds and restarts.
+        self._save_music_source_groups()
         self.refresh_all_views()
         if added_count:
             NeonToast(self, f"Добавлено песен: {added_count}")
@@ -2784,6 +2822,9 @@ class KraiMainWindow(QMainWindow):
 
     def on_engine_state_changed(self, state: str):
         self._sync_video_list_current_item()
+        # Keep the music row marker synchronized on play/pause and automatic
+        # queue transitions, not only when the media-loaded callback fires.
+        self._sync_music_list_current_track()
         icon = "pause" if state == "playing" else "play"
         self.play_pause_btn.set_icon_name(icon)
         if getattr(self, "fullscreen_play_pause_btn", None):
