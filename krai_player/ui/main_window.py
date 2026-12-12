@@ -1043,6 +1043,22 @@ class KraiMainWindow(QMainWindow):
         pl = QVBoxLayout(panel)
         pl.setSpacing(14)
 
+        # Keep the developer credit near the top so it remains visible even
+        # when the settings panel is taller than the available window height.
+        developer_row = QHBoxLayout()
+        developer_caption = QLabel("РАЗРАБОТЧИК")
+        developer_caption.setStyleSheet(
+            "color: #AEBBC6; font-size: 10px; font-weight: 800; letter-spacing: 1px;"
+        )
+        developer_name = QLabel("Иван Комиксов")
+        developer_name.setStyleSheet(
+            "color: #F1F5F8; font-size: 14px; font-weight: 800;"
+        )
+        developer_row.addWidget(developer_caption)
+        developer_row.addStretch()
+        developer_row.addWidget(developer_name)
+        pl.addLayout(developer_row)
+
         self.chk_resume = QCheckBox("Запоминать позицию воспроизведения музыки и видео")
         self.chk_resume.setChecked(self.db.get_setting("resume_playback", "1") == "1")
         self.chk_resume.toggled.connect(lambda v: self.db.set_setting("resume_playback", "1" if v else "0"))
@@ -1165,20 +1181,6 @@ class KraiMainWindow(QMainWindow):
 
         self.folders_list = QListWidget()
         pl.addWidget(self.folders_list, 1)
-
-        developer_row = QHBoxLayout()
-        developer_caption = QLabel("РАЗРАБОТЧИК")
-        developer_caption.setStyleSheet(
-            "color: #AEBBC6; font-size: 10px; font-weight: 800; letter-spacing: 1px;"
-        )
-        developer_name = QLabel("Иван Комиксов")
-        developer_name.setStyleSheet(
-            "color: #F1F5F8; font-size: 14px; font-weight: 800;"
-        )
-        developer_row.addWidget(developer_caption)
-        developer_row.addStretch()
-        developer_row.addWidget(developer_name)
-        pl.addLayout(developer_row)
 
         lay.addWidget(panel)
         return page
@@ -1535,7 +1537,6 @@ class KraiMainWindow(QMainWindow):
 
         next_btn = PremiumIconButton("next")
         next_btn.setProperty("class", "TransportBtn")
-        next_btn.setToolTip("Следующий файл")
         next_btn.clicked.connect(self.play_next)
         transport.addWidget(next_btn)
 
