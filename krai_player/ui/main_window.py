@@ -1894,7 +1894,12 @@ class KraiMainWindow(QMainWindow):
             NeonToast(self, "Сначала добавьте папку с видео", is_error=True)
             return
         items = list(self._video_playlist_items)
+        current_path = os.path.normcase(os.path.abspath(self.engine.current_path)) if self.engine.current_path else None
+        first_path = os.path.normcase(os.path.abspath(items[0].get("file_path", "")))
         self.play_media_item(items[0], queue=items, prompt_resume=False)
+        # Play All is an explicit start command: resume if its first item is already loaded but paused.
+        if current_path == first_path and getattr(self.engine, "_last_state", "") == "paused":
+            self.engine.play()
 
     def clear_video_playlist(self):
         self._video_playlist_items.clear()
