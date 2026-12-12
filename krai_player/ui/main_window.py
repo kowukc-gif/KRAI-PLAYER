@@ -2356,9 +2356,15 @@ class KraiMainWindow(QMainWindow):
     def _update_video_library_controls(self):
         if not hasattr(self, "video_list"):
             return
-        visible_total = self.video_list.count()
+        visible_total = sum(
+            1 for index in range(self.video_list.count())
+            if isinstance(self.video_list.item(index).data(Qt.UserRole), dict)
+        )
         total = self.db.count_media("video")
-        selected = len(self.video_list.selectedItems())
+        selected = sum(
+            1 for row in self.video_list.selectedItems()
+            if isinstance(row.data(Qt.UserRole), dict)
+        )
         scanner = getattr(self, "scanner", None)
         scanning = bool(
             (scanner and scanner.isRunning())
@@ -2381,9 +2387,18 @@ class KraiMainWindow(QMainWindow):
         self.video_clear_library_btn.setEnabled(total > 0 and not scanning)
 
     def toggle_video_library_select_all(self):
-        if not self.video_list.count():
+        media_rows = [
+            self.video_list.item(index)
+            for index in range(self.video_list.count())
+            if isinstance(self.video_list.item(index).data(Qt.UserRole), dict)
+        ]
+        if not media_rows:
             return
-        if len(self.video_list.selectedItems()) == self.video_list.count():
+        selected_rows = [
+            row for row in self.video_list.selectedItems()
+            if isinstance(row.data(Qt.UserRole), dict)
+        ]
+        if len(selected_rows) == len(media_rows):
             self.video_list.clearSelection()
         else:
             self.video_list.selectAll()
