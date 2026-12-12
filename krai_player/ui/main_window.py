@@ -4,7 +4,7 @@ import json
 import random
 import re
 import sys
-from PySide6.QtCore import Qt, QSize, QTimer, QPropertyAnimation, QEasingCurve, QAbstractNativeEventFilter, QCoreApplication, QItemSelectionModel, Signal
+from PySide6.QtCore import Qt, QSize, QTimer, QPropertyAnimation, QEasingCurve, QAbstractNativeEventFilter, QCoreApplication, Signal
 from PySide6.QtGui import QIcon, QPixmap, QKeySequence, QShortcut, QDragEnterEvent, QDropEvent, QCursor, QFont
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
@@ -1198,6 +1198,9 @@ class KraiMainWindow(QMainWindow):
         music_actions.addWidget(play_all)
         rl.addLayout(music_actions)
         self.music_list = MusicPlaylistWidget()
+        # The playing-track marker is painted independently from mouse selection.
+        # A manual click must not move the marker before playback actually changes.
+        self.music_list.setSelectionMode(QListWidget.NoSelection)
         self.music_list.setIconSize(QSize(62, 62))
         self.music_list.setSpacing(4)
         self.music_list.itemDoubleClicked.connect(self.on_music_item_double_clicked)
@@ -2217,40 +2220,37 @@ class KraiMainWindow(QMainWindow):
         self._sync_music_list_current_track()
 
     def _sync_music_list_current_track(self):
-        """Keep the visible music-row highlight aligned with the engine's active audio."""
+        """Paint the playing row without using QListWidget's mouse-selection state."""
         if not hasattr(self, "music_list"):
             return
 
-        current_path = getattr(self.engine, "current_path", "")
+        current_path = getattr(self.engine, "current_path", "") or ""
         current_key = (
             os.path.normcase(os.path.abspath(current_path))
             if current_path else ""
         )
-        # QListWidget.setCurrentItem(item) alone does not clear the previous
-        # selected row. Use ClearAndSelect so the white highlight always follows
-        # the file that the engine is actually playing.
-        self.music_list.blockSignals(True)
-        try:
-            if current_key:
-                for index in range(self.music_list.count()):
-                    row = self.music_list.item(index)
-                    track = row.data(Qt.UserRole) or {}
-                    track_path = track.get("file_path", "")
-                    track_key = (
-                        os.path.normcase(os.path.abspath(track_path))
-                        if track_path else ""
-                    )
-                    if track_key == current_key:
-                        self.music_list.setCurrentItem(
-                            row, QItemSelectionModel.ClearAndSelect
-                        )
-                        self.music_list.scrollToItem(row, QListWidget.EnsureVisible)
-                        return
 
-            self.music_list.clearSelection()
-            self.music_list.setCurrentItem(None)
-        finally:
-            self.music_list.blockSignals(False)
+        for index in range(self.music_list.count()):
+            row = self.music_list.item(index)
+            track = row.data(Qt.UserRole)
+            if not isinstance(track, dict):
+                # Folder headers are not playable rows; preserve their styling.
+                continue
+
+            track_path = track.get("file_path", "") or ""
+            track_key = (
+                os.path.normcase(os.path.abspath(track_path))
+                if track_path else ""
+            )
+            active = bool(current_key and track_key == current_key)
+
+            # Paint only the row matching the engine's actual current file.
+            # NoSelection prevents a mouse click from painting another row as active.
+            row.setBackground(QColor("#465568") if active else QColor(0, 0, 0, 0))
+            row.setForeground(QColor("#FFFFFF") if active else QColor("#D7DEE8"))
+            font = row.font()
+            font.setBold(active)
+            row.setFont(font)
 
     def _populate_video_list(self, items: list[dict]):
         self.video_list.clear()
@@ -2473,7 +2473,9 @@ class KraiMainWindow(QMainWindow):
             )
             engine_state = getattr(self.engine, "_last_state", "")
             if engine_state in ("playing", "paused", "starting_paused"):
-                self.switch_page(target_tab)
+                self.switch_page(target_tab, restore_playback=False)
+                if target_tab == "music":
+                    self._sync_music_list_current_track()
                 return
         if self.engine.current_path:
             self.save_current_progress()
