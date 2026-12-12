@@ -879,7 +879,7 @@ class KraiMainWindow(QMainWindow):
         self.video_list = QListWidget()
         self.video_list.setObjectName("VideoLibraryList")
         self.video_list.setAlternatingRowColors(True)
-        self.video_list.setSelectionMode(QListWidget.MultiSelection)
+        self.video_list.setSelectionMode(QListWidget.ExtendedSelection)
         self.video_list.itemSelectionChanged.connect(self._update_video_library_controls)
         video_list_style = """
             QListWidget {
