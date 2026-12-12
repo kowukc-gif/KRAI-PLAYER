@@ -148,8 +148,8 @@ class MediaDatabase:
         return [r["folder_path"] for r in cur.fetchall()]
 
     # --- Media Items ---
-    def get_scan_cache(self) -> dict[str, tuple[int, int]]:
-        """Return file size and modification time for incremental library scanning."""
+    def get_scan_cache(self) -> dict[str, tuple[int, int, str]]:
+        """Return file stats and source folder for incremental library scanning."""
         cur = self.conn.execute(
             """
             SELECT file_path, file_size, modified_at_ns, source_folder FROM media_items
