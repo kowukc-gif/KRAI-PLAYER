@@ -255,8 +255,9 @@ class FullscreenWindow(QWidget):
     BOTTOM_HOTZONE = 180
     HIDE_DELAY_MS = 2200
 
-    def __init__(self, exit_callback, volume_callback=None, parent=None):
+    def __init__(self, exit_callback, volume_callback=None, parent=None, show_now_playing=False):
         super().__init__(parent, Qt.Window)
+        self._show_now_playing = bool(show_now_playing)
         self._exit_callback = exit_callback
         self._volume_callback = volume_callback
         self._controls_overlay = None
@@ -359,7 +360,8 @@ class FullscreenWindow(QWidget):
         self._volume_osd_animation.finished.connect(self._on_volume_osd_animation_finished)
         self._volume_osd_hiding = False
         self._volume_osd.hide()
-        self._build_now_playing_overlay()
+        if self._show_now_playing:
+            self._build_now_playing_overlay()
 
     def _build_now_playing_overlay(self):
         """Keep the current audio title visible even while transport controls are hidden."""
@@ -424,9 +426,11 @@ class FullscreenWindow(QWidget):
     def _position_now_playing_overlay(self):
         if not getattr(self, "_now_playing_overlay", None):
             return
-        # The title remains visible above the auto-hiding transport panel.
+        # Keep the track card on the right, clear of the central visualizer
+        # and above the auto-hiding transport panel.
+        right_clearance = 32
         bottom_clearance = self.CONTROLS_HEIGHT + 22
-        x = max(18, (self.width() - self._now_playing_overlay.width()) // 2)
+        x = max(18, self.width() - right_clearance - self._now_playing_overlay.width())
         y = max(18, self.height() - bottom_clearance - self._now_playing_overlay.height())
         self._now_playing_overlay.move(x, y)
         self._now_playing_overlay.raise_()
@@ -3218,7 +3222,11 @@ class KraiMainWindow(QMainWindow):
             return
 
         self._visualizer_layout.removeWidget(self.visualizer)
-        self._visualizer_fullscreen_window = FullscreenWindow(self.exit_visualizer_fullscreen, self.handle_media_key)
+        self._visualizer_fullscreen_window = FullscreenWindow(
+            self.exit_visualizer_fullscreen,
+            self.handle_media_key,
+            show_now_playing=True,
+        )
         self._visualizer_fullscreen_window.CONTROLS_HEIGHT = 196
         self._visualizer_fullscreen_window.setWindowTitle("KRAI PLAYER — Визуализатор")
         self._visualizer_fullscreen_window.setWindowFlag(Qt.FramelessWindowHint, True)
