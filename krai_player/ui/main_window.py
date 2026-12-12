@@ -1917,16 +1917,27 @@ class KraiMainWindow(QMainWindow):
     def _update_video_library_controls(self):
         if not hasattr(self, "video_list"):
             return
-        total = self.video_list.count()
+        visible_total = self.video_list.count()
+        total = self.db.count_media("video")
         selected = len(self.video_list.selectedItems())
         scanner = getattr(self, "scanner", None)
-        scanning = bool(scanner and scanner.isRunning())
-        self.video_library_count_lbl.setText(f"{total} видео")
+        scanning = bool(
+            (scanner and scanner.isRunning())
+            or getattr(self, "_pending_folder_scans", [])
+        )
+        count_text = (
+            f"{visible_total} из {total}"
+            if visible_total != total
+            else f"{total} видео"
+        )
+        self.video_library_count_lbl.setText(count_text)
         self.video_library_selection_lbl.setText(f"Выбрано: {selected}")
         self.video_select_all_btn.setText(
-            "Снять выбор" if total and selected == total else "Выбрать всё"
+            "Снять выбор"
+            if visible_total and selected == visible_total
+            else "Выбрать всё"
         )
-        self.video_select_all_btn.setEnabled(total > 0 and not scanning)
+        self.video_select_all_btn.setEnabled(visible_total > 0 and not scanning)
         self.video_delete_selected_btn.setEnabled(selected > 0 and not scanning)
         self.video_clear_library_btn.setEnabled(total > 0 and not scanning)
 
@@ -1941,7 +1952,10 @@ class KraiMainWindow(QMainWindow):
 
     def _video_library_scan_in_progress(self) -> bool:
         scanner = getattr(self, "scanner", None)
-        if scanner and scanner.isRunning():
+        if (
+            (scanner and scanner.isRunning())
+            or getattr(self, "_pending_folder_scans", [])
+        ):
             QMessageBox.information(
                 self,
                 "Идёт сканирование",
@@ -1982,7 +1996,7 @@ class KraiMainWindow(QMainWindow):
     def clear_video_library(self):
         if self._video_library_scan_in_progress():
             return
-        count = self.video_list.count()
+        count = self.db.count_media("video")
         if count <= 0:
             NeonToast(self, "Медиатека видео уже пуста")
             return
@@ -2702,6 +2716,7 @@ class KraiMainWindow(QMainWindow):
                 self.db.upsert_media(meta)
                 added.append(self.db.get_media_by_path(p) or meta)
             elif os.path.isdir(p):
+                self.db.restore_excluded_media_in_folder(p)
                 self.db.add_watched_folder(p)
                 self.start_folder_scan([p])
         self.refresh_all_views()
